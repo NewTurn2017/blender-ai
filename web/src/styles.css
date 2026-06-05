@@ -688,34 +688,56 @@ h1 {
 
 .markdown-table-wrap {
   overflow-x: auto;
+  border: 1px solid rgba(152, 224, 255, 0.18);
   border-radius: 16px;
-  border: 1px solid rgba(152, 224, 255, 0.16);
-  background: rgba(255, 255, 255, 0.04);
+  background:
+    linear-gradient(180deg, rgba(88, 232, 255, 0.08), rgba(255, 255, 255, 0.03)),
+    rgba(2, 8, 18, 0.46);
 }
 
 .markdown-table {
   width: 100%;
+  min-width: 520px;
   border-collapse: collapse;
-  min-width: 420px;
+  color: #dff9ff;
+  font-size: 0.86rem;
+  line-height: 1.45;
 }
 
 .markdown-table th,
 .markdown-table td {
-  padding: 12px 14px;
+  padding: 11px 12px;
+  border-right: 1px solid rgba(152, 224, 255, 0.12);
+  border-bottom: 1px solid rgba(152, 224, 255, 0.12);
   text-align: left;
   vertical-align: top;
-  border-bottom: 1px solid rgba(152, 224, 255, 0.12);
-  color: #dff9ff;
 }
 
 .markdown-table th {
-  color: #ffb06f;
-  font-weight: 950;
-  background: rgba(255, 176, 111, 0.08);
+  color: #f4feff;
+  font-weight: 900;
+  background: rgba(88, 232, 255, 0.13);
+}
+
+.markdown-table th:last-child,
+.markdown-table td:last-child {
+  border-right: 0;
+}
+
+.markdown-table tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .markdown-table tbody tr:nth-child(even) td {
   background: rgba(88, 232, 255, 0.04);
+}
+
+.markdown-table [data-align="center"] {
+  text-align: center;
+}
+
+.markdown-table [data-align="right"] {
+  text-align: right;
 }
 
 .progress-stream {
