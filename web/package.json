@@ -1,0 +1,38 @@
+{
+  "name": "blender-ai-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "dev:ui": "vite --host 127.0.0.1",
+    "dev:all": "bun src/devServers.ts",
+    "server": "bun src/nodeServer.ts",
+    "mcp:check": "bun src/mcpHelper.ts check",
+    "mcp:connect": "bun src/mcpHelper.ts connect",
+    "build": "tsc -b && vite build",
+    "test": "vitest run --exclude tests/e2e/**",
+    "test:e2e": "playwright test",
+    "lint": "tsc -b --pretty false",
+    "check": "vitest run && tsc -b --pretty false"
+  },
+  "dependencies": {
+    "@hono/node-server": "latest",
+    "@vitejs/plugin-react": "latest",
+    "hono": "latest",
+    "react": "latest",
+    "react-dom": "latest",
+    "typescript": "latest",
+    "vite": "latest"
+  },
+  "devDependencies": {
+    "@playwright/test": "latest",
+    "@testing-library/jest-dom": "latest",
+    "@testing-library/react": "latest",
+    "@types/bun": "latest",
+    "@types/react": "latest",
+    "@types/react-dom": "latest",
+    "jsdom": "latest",
+    "vitest": "latest"
+  }
+}

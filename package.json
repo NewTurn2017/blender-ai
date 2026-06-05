@@ -1,0 +1,18 @@
+{
+  "name": "blender-ai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "web"
+  ],
+  "scripts": {
+    "setup": "bun install",
+    "dev": "bun run --cwd web dev:all",
+    "web": "bun run --cwd web dev:all",
+    "mcp:check": "bun run --cwd web mcp:check",
+    "mcp:connect": "bun run --cwd web mcp:connect",
+    "mcp:config": "bun scripts/setup-mcp.mjs",
+    "check": "bun run --cwd web lint"
+  }
+}

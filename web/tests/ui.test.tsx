@@ -1,0 +1,93 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../src/App';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function statusResponse(): Response {
+  return new Response(JSON.stringify({
+    server: { ok: true, surface: 'blender-ai-web' },
+    mcp: { configured: true, ok: true, detail: 'MCP endpoint 연결됨 (HTTP 200)', url: 'http://127.0.0.1:3333/mcp' }
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+}
+
+describe('Minimal Blender AI workflow UI', () => {
+  it('shows only the Blender AI shell, connection LEDs, and disabled execute action before planning', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(statusResponse());
+
+    render(<App />);
+
+    expect(screen.getByRole('heading', { name: /Blender AI/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Blender Copilot/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /음성 입력/i })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/서버 현황/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Blender 실행/i })).toBeDisabled();
+    expect(await screen.findAllByText(/연결됨/i)).toHaveLength(2);
+  });
+
+  it('animates dropped images into the chat stack above the central composer', () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(statusResponse());
+    render(<App />);
+
+    const file = new File(['fake-image'], 'chair.png', { type: 'image/png' });
+    fireEvent.drop(screen.getByLabelText(/모델 입력 영역/i), {
+      dataTransfer: { files: [file] }
+    });
+
+    expect(screen.getByText(/chair.png/)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/채팅 상단/);
+  });
+
+  it('plans from prompt and image data then approves connector execution', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/mcp/status') {
+        return statusResponse();
+      }
+      if (url === '/api/modeling-plan') {
+        const body = JSON.parse(String(init?.body));
+        expect(body.prompt).toContain('레퍼런스 의자');
+        expect(body.image?.name).toBe('chair.png');
+        expect(body.image?.dataUrl).toMatch(/^data:image\/png;base64,/);
+        return new Response(JSON.stringify({
+          plan: {
+            id: 'plan_test',
+            title: '레퍼런스 의자 모델링 플랜',
+            summary: '이미지를 바탕으로 의자 실루엣을 구성합니다.',
+            analysis: ['이미지 실루엣 분석', '재질 후보 추론'],
+            steps: ['좌석 큐브 생성', '다리 4개 배치', '등받이 곡선 추가'],
+            safety: '실행 전 승인 필요'
+          }
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url === '/api/local-connector/execute') {
+        const body = JSON.parse(String(init?.body));
+        expect(body.approved).toBe(true);
+        expect(body.planId).toBe('plan_test');
+        return new Response(JSON.stringify({ ok: true, objectCount: 6, message: 'Blender 로컬 커넥터 실행 완료' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response('{}', { status: 404, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText(/모델링 요청/i), { target: { value: '레퍼런스 의자처럼 만들어줘' } });
+    const file = new File(['fake-image'], 'chair.png', { type: 'image/png' });
+    fireEvent.change(screen.getByLabelText(/이미지 첨부/i), { target: { files: [file] } });
+    expect(screen.getByText(/chair.png/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /작업 계획 생성/i }));
+    expect(await screen.findByText(/레퍼런스 의자 모델링 플랜/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Blender 실행/i })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: /Blender 실행/i }));
+    expect(await screen.findByText(/Blender 로컬 커넥터 실행 완료/i)).toBeInTheDocument();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/local-connector/execute', expect.objectContaining({ method: 'POST' })));
+  });
+});
+

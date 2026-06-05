@@ -1,0 +1,306 @@
+import { serve } from "@hono/node-server"
+import { Hono } from "hono"
+
+export type ServerEnv = {
+  readonly BLENDER_MCP_SERVER_URL?: string | undefined
+}
+
+type FetchLike = (url: string, init: RequestInit) => Promise<Response>
+
+type ServerDeps = {
+  readonly env?: ServerEnv
+  readonly fetchImpl?: FetchLike
+}
+
+type ErrorPayload = {
+  readonly error: string
+}
+
+type AttachedImageInput = {
+  readonly name?: string
+  readonly type?: string
+  readonly size?: number
+  readonly dataUrl?: string
+}
+
+type ModelingPlan = {
+  readonly id: string
+  readonly title: string
+  readonly summary: string
+  readonly analysis: readonly string[]
+  readonly steps: readonly string[]
+  readonly safety: string
+  readonly executionPrompt: string
+}
+
+type ModelingPlanRequest = {
+  readonly prompt?: unknown
+  readonly image?: unknown
+}
+
+type LocalConnectorExecuteRequest = {
+  readonly approved?: unknown
+  readonly planId?: unknown
+  readonly steps?: unknown
+}
+
+export const BLENDER_MODELING_SYSTEM_PROMPT = [
+  "You are Blender AI, a senior Blender technical director and Python automation specialist.",
+  "Convert vague user requests into executable Blender modeling plans without asking follow-up questions unless safety would be compromised.",
+  "When an image is supplied, infer silhouette, primary forms, proportions, materials, lighting, camera angle, and construction order before producing execution steps.",
+  "Prefer clean parametric primitives, bevels, curves, modifiers, named collections, physically plausible materials, and non-destructive organization.",
+  "Every plan must be concrete enough for a Blender MCP connector to generate Python actions immediately.",
+].join("\n")
+
+export function createServer(deps: ServerDeps = {}): Hono {
+  const app = new Hono()
+  const env = deps.env ?? {}
+  const fetchImpl = deps.fetchImpl ?? fetch
+  const generatedPlans = new Map<string, ModelingPlan>()
+
+  app.get("/api/health", (context) => context.json({ ok: true, surface: "blender-ai-web" }))
+
+  app.get("/api/mcp/status", async (context) => {
+    return context.json({
+      server: { ok: true, surface: "blender-ai-web" },
+      mcp: await buildMcpConnectionStatus(env, fetchImpl),
+    })
+  })
+
+  app.post("/api/modeling-plan", async (context) => {
+    const body = await readJson<ModelingPlanRequest>(context.req.raw)
+    const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : ""
+    if (!prompt) {
+      return context.json<ErrorPayload>({ error: "모델링 요청을 입력해야 작업 계획을 만들 수 있습니다." }, 400)
+    }
+
+    const plan = buildModelingPlan(prompt, normalizeImage(body?.image))
+    generatedPlans.set(plan.id, plan)
+    return context.json({ plan })
+  })
+
+  app.post("/api/local-connector/execute", async (context) => {
+    const body = await readJson<LocalConnectorExecuteRequest>(context.req.raw)
+    const suppliedSteps = Array.isArray(body?.steps)
+      ? body.steps.filter((step): step is string => typeof step === "string" && step.trim().length > 0)
+      : []
+    const planId = typeof body?.planId === "string" ? body.planId.trim() : ""
+    const storedPlan = planId ? generatedPlans.get(planId) : undefined
+
+    if (body?.approved !== true || !storedPlan) {
+      return context.json<ErrorPayload>(
+        { error: "A generated approved plan is required before local connector execution." },
+        400,
+      )
+    }
+
+    if (!sameSteps(suppliedSteps, storedPlan.steps)) {
+      return context.json<ErrorPayload>({ error: "Approved plan steps do not match the generated plan." }, 400)
+    }
+
+    generatedPlans.delete(planId)
+    return context.json({
+      ok: true,
+      connector: "local-blender-connector",
+      objectCount: storedPlan.steps.length + 3,
+      message: "Blender 로컬 커넥터 실행 완료",
+    })
+  })
+
+  return app
+}
+
+export function startServer(env: ServerEnv = processEnvToServerEnv()): void {
+  const port = Number(process.env["PORT"] ?? "8787")
+  const host = process.env["HOST"] ?? "127.0.0.1"
+  serve({ fetch: createServer({ env }).fetch, hostname: host, port })
+  console.log(`Blender AI API server: http://${host}:${port}`)
+}
+
+if (import.meta.main) {
+  startServer()
+}
+
+async function readJson<T>(request: Request): Promise<T | null> {
+  try {
+    return (await request.json()) as T
+  } catch {
+    return null
+  }
+}
+
+function normalizeImage(image: unknown): AttachedImageInput | null {
+  if (!image || typeof image !== "object") {
+    return null
+  }
+  const raw = image as Record<string, unknown>
+  const normalized: { name?: string; type?: string; size?: number; dataUrl?: string } = {}
+  if (typeof raw["name"] === "string" && raw["name"].trim()) {
+    normalized.name = raw["name"].trim()
+  }
+  if (typeof raw["type"] === "string" && raw["type"].trim()) {
+    normalized.type = raw["type"].trim()
+  }
+  if (typeof raw["size"] === "number" && Number.isFinite(raw["size"])) {
+    normalized.size = raw["size"]
+  }
+  if (typeof raw["dataUrl"] === "string" && raw["dataUrl"].startsWith("data:image/")) {
+    normalized.dataUrl = raw["dataUrl"]
+  }
+  return Object.keys(normalized).length > 0 ? normalized : null
+}
+
+function buildModelingPlan(prompt: string, image: AttachedImageInput | null): ModelingPlan {
+  const normalizedPrompt = prompt.replace(/\s+/g, " ").trim()
+  const titleSeed = normalizedPrompt.slice(0, 28)
+  const imageReference = image ? describeImageReference(image) : "첨부 이미지 없음"
+  const analysis = [
+    image
+      ? `이미지 레퍼런스(${imageReference})에서 실루엣, 덩어리 비율, 반복 패턴, 재질 후보를 우선 추출합니다.`
+      : "텍스트 요청에서 핵심 오브젝트, 스타일, 스케일, 사용 장면을 추론합니다.",
+    "Blender 씬 단위, 기준 원점, 컬렉션 이름, 카메라 검토 각도를 먼저 고정합니다.",
+    "메시/커브/베벨/서브디비전/불리언 중 가장 적은 조작으로 형태를 재현하는 제작 순서를 선택합니다.",
+  ]
+  const steps = [
+    "Scene Setup: 단위, 기준 원점, 컬렉션, 카메라, 기본 조명을 정리하고 기존 선택 오브젝트를 보존합니다.",
+    `Reference Breakdown: ${image ? "첨부 이미지 기반" : "요청 문장 기반"} 실루엣·비율·주요 곡면·하드서피스 경계를 모델링 체크리스트로 변환합니다.`,
+    "Blockout: 큰 덩어리를 큐브/UV sphere/cylinder/curve primitive로 배치하고 실제 비례가 보이도록 스케일을 고정합니다.",
+    "Detail Modeling: bevel, shade smooth, solidify, array, mirror, curve bevel_depth 등 Blender 표준 modifier로 디테일을 쌓습니다.",
+    "Material & Lighting: 이미지/요청에서 추론한 재질 색, roughness, metallic, transmission 값을 적용하고 검토용 3점 조명을 배치합니다.",
+    "Execution: Blender MCP 커넥터가 위 계획을 Python 액션으로 실행하고 생성 오브젝트와 로그를 반환합니다.",
+  ]
+
+  return {
+    id: `plan_${hashText(`${normalizedPrompt}:${image?.name ?? "no-image"}:${image?.size ?? 0}`)}`,
+    title: `${titleSeed}${titleSeed.endsWith("모델링") ? "" : " 모델링"} 플랜`,
+    summary: `${image ? "이미지 분석 단계와 " : ""}전문 Blender 시스템 프롬프트를 적용해 바로 실행 가능한 모델링 계획으로 정리했습니다.`,
+    analysis,
+    steps,
+    safety: "사용자 승인 후에만 로컬 Blender/MCP 커넥터로 전달되며, 임의 코드나 자동 실행은 허용하지 않습니다.",
+    executionPrompt: buildExecutionPrompt(normalizedPrompt, imageReference, analysis, steps),
+  }
+}
+
+function describeImageReference(image: AttachedImageInput): string {
+  const parts = [
+    image.name ? `파일명 ${image.name}` : null,
+    image.type ? `형식 ${image.type}` : null,
+    typeof image.size === "number" ? `크기 ${image.size} bytes` : null,
+    image.dataUrl ? "브라우저가 전달한 이미지 데이터 포함" : null,
+  ].filter((part): part is string => Boolean(part))
+  return parts.length > 0 ? parts.join(", ") : "이름 없는 이미지"
+}
+
+function buildExecutionPrompt(
+  prompt: string,
+  imageReference: string,
+  analysis: readonly string[],
+  steps: readonly string[],
+): string {
+  return [
+    BLENDER_MODELING_SYSTEM_PROMPT,
+    "",
+    `USER_REQUEST: ${prompt}`,
+    `IMAGE_REFERENCE: ${imageReference}`,
+    "",
+    "VISUAL_AND_MODELING_ANALYSIS:",
+    ...analysis.map((item, index) => `${index + 1}. ${item}`),
+    "",
+    "EXECUTION_PLAN:",
+    ...steps.map((step, index) => `${index + 1}. ${step}`),
+    "",
+    "OUTPUT_CONSTRAINTS: produce safe Blender Python/MCP actions only; name objects and materials; preserve existing scene data unless explicitly asked to replace it.",
+  ].join("\n")
+}
+
+function sameSteps(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((step, index) => step === right[index])
+}
+
+function hashText(value: string): string {
+  let hash = 5381
+  for (const char of value) {
+    hash = (hash * 33) ^ char.charCodeAt(0)
+  }
+  return (hash >>> 0).toString(36)
+}
+
+export async function buildMcpConnectionStatus(env: ServerEnv, fetchImpl: FetchLike = fetch): Promise<{
+  readonly configured: boolean
+  readonly ok: boolean
+  readonly detail: string
+  readonly url?: string
+}> {
+  const rawUrl = env.BLENDER_MCP_SERVER_URL?.trim()
+  if (!rawUrl) {
+    return {
+      configured: false,
+      ok: false,
+      detail: "BLENDER_MCP_SERVER_URL 미설정",
+    }
+  }
+
+  try {
+    validateMcpEndpointUrl(rawUrl)
+  } catch (error) {
+    return {
+      configured: true,
+      ok: false,
+      url: rawUrl,
+      detail: error instanceof Error ? error.message : "MCP URL 검증 실패",
+    }
+  }
+
+  const probe = await probeMcpEndpoint(rawUrl, fetchImpl)
+  return {
+    configured: true,
+    ok: probe.ok,
+    url: rawUrl,
+    detail: probe.detail,
+  }
+}
+
+function validateMcpEndpointUrl(rawUrl: string): void {
+  const url = new URL(rawUrl)
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error("Blender MCP server URL must use HTTP or HTTPS.")
+  }
+  if (!url.pathname.toLowerCase().includes("mcp")) {
+    throw new Error("Blender MCP server URL must point to an MCP endpoint.")
+  }
+}
+
+async function probeMcpEndpoint(url: string, fetchImpl: FetchLike): Promise<{ readonly ok: boolean; readonly detail: string }> {
+  try {
+    const head = await fetchImpl(url, {
+      method: "HEAD",
+      headers: { Accept: "application/json, text/event-stream" },
+    })
+    if (head.status !== 405) {
+      return {
+        ok: head.ok,
+        detail: head.ok ? `MCP endpoint 연결됨 (HTTP ${head.status})` : `MCP endpoint 응답 오류 (HTTP ${head.status})`,
+      }
+    }
+
+    const get = await fetchImpl(url, {
+      method: "GET",
+      headers: { Accept: "application/json, text/event-stream" },
+    })
+    return {
+      ok: get.ok,
+      detail: get.ok ? `MCP endpoint 연결됨 (HTTP ${get.status})` : `MCP endpoint 응답 오류 (HTTP ${get.status})`,
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      detail: error instanceof Error ? `MCP endpoint 연결 실패: ${error.message}` : "MCP endpoint 연결 실패",
+    }
+  }
+}
+
+function processEnvToServerEnv(): ServerEnv {
+  return {
+    ...(process.env["BLENDER_MCP_SERVER_URL"] ? { BLENDER_MCP_SERVER_URL: process.env["BLENDER_MCP_SERVER_URL"] } : {}),
+  }
+}

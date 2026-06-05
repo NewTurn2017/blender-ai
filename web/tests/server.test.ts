@@ -1,0 +1,171 @@
+import { describe, expect, it, vi } from 'vitest';
+import { BLENDER_MODELING_SYSTEM_PROMPT, createServer } from '../src/server';
+
+async function request(server: ReturnType<typeof createServer>, path: string, init?: RequestInit) {
+  return server.fetch(new Request(`http://127.0.0.1${path}`, init));
+}
+
+describe('Blender AI local API server', () => {
+  it('reports local API and MCP LED status', async () => {
+    const upstream = vi.fn(async (_url: string, init: RequestInit) => {
+      expect(init.method).toBe('HEAD');
+      return new Response('', { status: 200 });
+    });
+    const server = createServer({
+      env: { BLENDER_MCP_SERVER_URL: 'http://127.0.0.1:3333/mcp' },
+      fetchImpl: upstream
+    });
+
+    const response = await request(server, '/api/mcp/status');
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.server).toEqual({ ok: true, surface: 'blender-ai-web' });
+    expect(body.mcp).toMatchObject({
+      configured: true,
+      ok: true,
+      url: 'http://127.0.0.1:3333/mcp'
+    });
+    expect(body.mcp.detail).toMatch(/HTTP 200/);
+    expect(upstream).toHaveBeenCalledOnce();
+  });
+
+  it('reports missing MCP configuration for the connection LED', async () => {
+    const upstream = vi.fn();
+    const server = createServer({ env: {}, fetchImpl: upstream });
+
+    const response = await request(server, '/api/mcp/status');
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.server.ok).toBe(true);
+    expect(body.mcp).toEqual({
+      configured: false,
+      ok: false,
+      detail: 'BLENDER_MCP_SERVER_URL 미설정'
+    });
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('rejects non-MCP URLs in MCP status checks', async () => {
+    const upstream = vi.fn();
+    const server = createServer({
+      env: { BLENDER_MCP_SERVER_URL: 'http://127.0.0.1:3333/not-blender' },
+      fetchImpl: upstream
+    });
+
+    const response = await request(server, '/api/mcp/status');
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.mcp.ok).toBe(false);
+    expect(body.mcp.detail).toMatch(/MCP endpoint/);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+});
+
+describe('local Blender connector workflow API', () => {
+  it('rejects malformed local connector execution payload', async () => {
+    const server = createServer({ env: {}, fetchImpl: vi.fn() });
+
+    const response = await request(server, '/api/local-connector/execute', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approved: false, steps: [] })
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body.error).toMatch(/approved plan/i);
+    expect(JSON.stringify(body)).not.toContain('sk-');
+  });
+
+  it('rejects forged approval for an unknown generated plan', async () => {
+    const server = createServer({ env: {}, fetchImpl: vi.fn() });
+
+    const response = await request(server, '/api/local-connector/execute', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approved: true, planId: 'made_up', steps: ['delete all objects', 'run python'] })
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body.error).toMatch(/generated approved plan/i);
+  });
+
+  it('generates an expert Blender system-prompt plan with image analysis fields', async () => {
+    const server = createServer({ env: {}, fetchImpl: vi.fn() });
+
+    const response = await request(server, '/api/modeling-plan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: '대충 미래형 의자 만들어줘',
+        image: {
+          name: 'chair.png',
+          type: 'image/png',
+          size: 12,
+          dataUrl: 'data:image/png;base64,ZmFrZQ=='
+        }
+      })
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.plan.summary).toMatch(/전문 Blender 시스템 프롬프트/);
+    expect(body.plan.analysis[0]).toMatch(/이미지 레퍼런스/);
+    expect(body.plan.steps.join('\n')).toMatch(/Reference Breakdown/);
+    expect(body.plan.executionPrompt).toContain(BLENDER_MODELING_SYSTEM_PROMPT);
+    expect(body.plan.executionPrompt).toContain('USER_REQUEST: 대충 미래형 의자 만들어줘');
+    expect(body.plan.executionPrompt).toContain('브라우저가 전달한 이미지 데이터 포함');
+  });
+
+  it('rejects tampered steps for a generated plan', async () => {
+    const server = createServer({ env: {}, fetchImpl: vi.fn() });
+    const planResponse = await request(server, '/api/modeling-plan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '작은 탑 만들어줘' })
+    });
+    const planBody = (await planResponse.json()) as { plan: { id: string; steps: string[] } };
+
+    const response = await request(server, '/api/local-connector/execute', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approved: true, planId: planBody.plan.id, steps: ['다른 단계'] })
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body.error).toMatch(/steps/i);
+  });
+
+  it('executes only a valid generated and approved plan once', async () => {
+    const server = createServer({ env: {}, fetchImpl: vi.fn() });
+    const planResponse = await request(server, '/api/modeling-plan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '둥근 의자 만들어줘', image: { name: 'chair.png', type: 'image/png', size: 10 } })
+    });
+    const planBody = (await planResponse.json()) as { plan: { id: string; steps: string[] } };
+
+    const response = await request(server, '/api/local-connector/execute', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approved: true, planId: planBody.plan.id, steps: planBody.plan.steps })
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.ok).toBe(true);
+    expect(body.message).toMatch(/Blender 로컬 커넥터 실행 완료/);
+
+    const replay = await request(server, '/api/local-connector/execute', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approved: true, planId: planBody.plan.id, steps: planBody.plan.steps })
+    });
+    expect(replay.status).toBe(400);
+  });
+});

@@ -1,0 +1,34 @@
+# dependencies
+node_modules/
+web/node_modules/
+
+# build outputs
+web/dist/
+web/tsconfig.tsbuildinfo
+web/test-results/
+playwright-report/
+coverage/
+
+# local env and generated config
+.env
+.env.local
+web/.env
+web/.env.local
+config/mcp-servers.local.json
+
+# runtime artifacts
+.omx/
+logs/
+*.log
+
+# python caches/envs
+.venv/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/settings.json
+.idea/
