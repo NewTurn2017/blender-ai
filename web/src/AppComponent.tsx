@@ -55,6 +55,24 @@ type McpStatusResponse = {
   readonly error?: string
 }
 
+type SceneObject = {
+  readonly name: string
+  readonly type: string
+  readonly location: readonly number[]
+}
+
+type SceneInfo = {
+  readonly name: string
+  readonly objectCount: number
+  readonly objects: readonly SceneObject[]
+  readonly materialsCount: number
+}
+
+type SceneResponse = {
+  readonly scene?: SceneInfo
+  readonly error?: string
+}
+
 type AttachedImage = {
   readonly file: File
 }
@@ -80,6 +98,7 @@ export function App(): ReactElement {
   const [planTags, setPlanTags] = useState<readonly string[]>(DEFAULT_PLAN_TAGS)
   const [streamEvents, setStreamEvents] = useState<readonly StreamEvent[]>([])
   const [lastPlanPrompt, setLastPlanPrompt] = useState("")
+  const [sceneInfo, setSceneInfo] = useState<SceneInfo | null>(null)
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null)
 
   useEffect(() => {
@@ -180,6 +199,22 @@ export function App(): ReactElement {
     ])
   }
 
+  async function refreshScene(reason = "현재 Blender scene 구성 요소를 가져오는 중입니다."): Promise<void> {
+    pushStream("server", "구성 요소 조회", reason)
+    try {
+      const response = await fetch("/api/blender/scene")
+      const body = (await response.json()) as SceneResponse
+      if (!response.ok || !body.scene) {
+        throw new Error(body.error ?? "Blender scene 정보를 가져오지 못했습니다.")
+      }
+      setSceneInfo(body.scene)
+      pushStream("blender", "구성 요소 동기화", `${body.scene.objectCount} objects · ${body.scene.materialsCount} materials`)
+    } catch (error) {
+      pushStream("error", "구성 요소 조회 실패", error instanceof Error ? error.message : "Blender scene 정보를 가져오지 못했습니다.")
+      setNotice(error instanceof Error ? error.message : "Blender scene 정보를 가져오지 못했습니다.")
+    }
+  }
+
   const canRegenerate =
     Boolean(plan) && prompt.trim().length > 0 && prompt.trim() !== lastPlanPrompt.trim() && status !== "planning" && status !== "executing"
 
@@ -209,8 +244,12 @@ export function App(): ReactElement {
           }
         : undefined
 
-      pushStream("planner", "플래너 컨텍스트 구성", `${imagePayload ? `이미지 ${imagePayload.name} 포함` : "텍스트 요청만 사용"} · 이전 계획 ${previousPlan ? "포함" : "없음"}`)
-      pushStream("model", "OpenAI 플래너 호출", "요청, 이미지 메타데이터, 이전 Markdown 계획을 서버로 전송했습니다.")
+      pushStream(
+        "planner",
+        "플래너 컨텍스트 구성",
+        `${imagePayload ? `이미지 ${imagePayload.name} 포함` : "텍스트 요청만 사용"} · 이전 계획 ${previousPlan ? "포함" : "없음"} · scene ${sceneInfo ? `${sceneInfo.objectCount} objects` : "없음"}`,
+      )
+      pushStream("model", "OpenAI 플래너 호출", "요청, 이미지 메타데이터, 이전 Markdown 계획, 현재 Scene 구성 요소를 서버로 전송했습니다.")
       const response = await fetch("/api/modeling-plan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -218,6 +257,7 @@ export function App(): ReactElement {
           prompt,
           ...(imagePayload ? { image: imagePayload } : {}),
           ...(previousPlan ? { previousPlan } : {}),
+          ...(sceneInfo ? { scene: sceneInfo } : {}),
         }),
       })
       const body = (await response.json()) as Partial<PlanResponse> & { readonly error?: string }
@@ -262,6 +302,7 @@ export function App(): ReactElement {
       pushStream("blender", "Blender MCP socket 전송", `${body.connector ?? "blender-mcp-socket"} · 생성/수정 오브젝트 ${body.objectCount ?? 0}개`)
       pushStream("done", "실행 완료", body.message ?? "Blender MCP 실행 완료")
       setNotice(`${body.message} · 생성/수정 오브젝트 ${body.objectCount ?? 0}개`)
+      await refreshScene("실행 완료 후 최신 Scene 구성 요소를 다시 읽는 중입니다.")
       void refreshConnections()
     } catch (error) {
       setStatus("error")
@@ -280,6 +321,9 @@ export function App(): ReactElement {
             <ConnectionLed label="MCP" status={connection.mcp} detail={connection.mcpDetail} />
             <button type="button" className="refresh-status" aria-label="서버 및 MCP 상태 새로고침" onClick={() => void refreshConnections()}>
               ↻
+            </button>
+            <button type="button" className="refresh-status" aria-label="Blender 구성 요소 가져오기" onClick={() => void refreshScene()}>
+              ◫
             </button>
           </div>
         </header>
@@ -302,6 +346,7 @@ export function App(): ReactElement {
           {status === "planning" ? <ThinkingCard /> : null}
 
           {plan ? <PlanCard plan={plan} tags={planTags} onTagsChange={setPlanTags} /> : null}
+          {sceneInfo ? <SceneComponentsCard scene={sceneInfo} /> : null}
           {streamEvents.length > 0 ? <ProgressStream events={streamEvents} /> : null}
           {notice ? <p className="notice-copy" role="status">{notice}</p> : null}
         </section>
@@ -404,6 +449,36 @@ function PlanCard(props: {
       </div>
       <MarkdownView markdown={markdown} />
       <p className="safety-copy">{props.plan.safety}</p>
+    </article>
+  )
+}
+
+function SceneComponentsCard(props: { readonly scene: SceneInfo }): ReactElement {
+  return (
+    <article className="plan-card scene-card" aria-label="현재 Blender 구성 요소">
+      <p className="eyebrow">LIVE SCENE COMPONENTS</p>
+      <h2>{props.scene.name}</h2>
+      <p>{props.scene.objectCount} objects · {props.scene.materialsCount} materials</p>
+      <div className="markdown-table-wrap">
+        <table className="markdown-table scene-table">
+          <thead>
+            <tr>
+              <th>이름</th>
+              <th>타입</th>
+              <th>좌표</th>
+            </tr>
+          </thead>
+          <tbody>
+            {props.scene.objects.map((object) => (
+              <tr key={object.name}>
+                <td>{object.name}</td>
+                <td>{object.type}</td>
+                <td>{object.location.join(", ")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </article>
   )
 }

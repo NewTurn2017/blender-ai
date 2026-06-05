@@ -21,6 +21,7 @@ type ServerDeps = {
   readonly fetchImpl?: FetchLike
   readonly mcpConfigPath?: string | null
   readonly blenderExecutor?: BlenderExecutor
+  readonly blenderSceneReader?: BlenderSceneReader
 }
 
 type ErrorPayload = {
@@ -50,6 +51,7 @@ type ModelingPlanRequest = {
   readonly prompt?: unknown
   readonly image?: unknown
   readonly previousPlan?: unknown
+  readonly scene?: unknown
 }
 
 type LocalConnectorExecuteRequest = {
@@ -67,6 +69,21 @@ type BlenderExecutor = (input: {
   readonly plan: ModelingPlan
   readonly code: string
 }) => Promise<BlenderExecutionResult>
+
+type SceneObject = {
+  readonly name: string
+  readonly type: string
+  readonly location: readonly number[]
+}
+
+type SceneInfo = {
+  readonly name: string
+  readonly objectCount: number
+  readonly objects: readonly SceneObject[]
+  readonly materialsCount: number
+}
+
+type BlenderSceneReader = (configPaths: readonly string[]) => Promise<SceneInfo>
 
 type McpConnectionStatus = {
   readonly configured: boolean
@@ -133,6 +150,7 @@ export function createServer(deps: ServerDeps = {}): Hono {
   const env = deps.env ?? {}
   const fetchImpl = deps.fetchImpl ?? fetch
   const blenderExecutor = deps.blenderExecutor
+  const blenderSceneReader = deps.blenderSceneReader
   const mcpConfigPaths =
     deps.mcpConfigPath === undefined ? defaultMcpConfigPaths() : deps.mcpConfigPath === null ? [] : [deps.mcpConfigPath]
   const generatedPlans = new Map<string, ModelingPlan>()
@@ -160,12 +178,31 @@ export function createServer(deps: ServerDeps = {}): Hono {
     }
 
     try {
-      const plan = await buildModelingPlan(prompt, normalizeImage(body?.image), normalizePreviousPlan(body?.previousPlan), env, fetchImpl)
+      const plan = await buildModelingPlan(
+        prompt,
+        normalizeImage(body?.image),
+        normalizePreviousPlan(body?.previousPlan),
+        normalizeSceneInput(body?.scene),
+        env,
+        fetchImpl,
+      )
       generatedPlans.set(plan.id, plan)
       return context.json({ plan })
     } catch (error) {
       return context.json<ErrorPayload>(
         { error: error instanceof Error ? error.message : "AI 작업 계획 생성에 실패했습니다." },
+        502,
+      )
+    }
+  })
+
+  app.get("/api/blender/scene", async (context) => {
+    try {
+      const scene = blenderSceneReader ? await blenderSceneReader(mcpConfigPaths) : await getBlenderSceneInfo(mcpConfigPaths)
+      return context.json({ scene })
+    } catch (error) {
+      return context.json<ErrorPayload>(
+        { error: error instanceof Error ? error.message : "Blender scene 정보를 가져오지 못했습니다." },
         502,
       )
     }
@@ -279,6 +316,53 @@ function normalizePreviousPlan(plan: unknown): ModelingPlan | null {
   }
 }
 
+function normalizeSceneInput(scene: unknown): SceneInfo | null {
+  if (!scene || typeof scene !== "object") {
+    return null
+  }
+  const raw = scene as Record<string, unknown>
+  const name = getString(raw["name"], "")
+  const objectCount = typeof raw["objectCount"] === "number" ? raw["objectCount"] : typeof raw["object_count"] === "number" ? raw["object_count"] : 0
+  const materialsCount =
+    typeof raw["materialsCount"] === "number" ? raw["materialsCount"] : typeof raw["materials_count"] === "number" ? raw["materials_count"] : 0
+  const objects: SceneObject[] = Array.isArray(raw["objects"])
+    ? raw["objects"]
+        .map((item) => {
+          if (!item || typeof item !== "object") {
+            return null
+          }
+          const object = item as Record<string, unknown>
+          const location = Array.isArray(object["location"])
+            ? object["location"].filter((value): value is number => typeof value === "number").slice(0, 3)
+            : []
+          return {
+            name: getString(object["name"], "Unnamed"),
+            type: getString(object["type"], "UNKNOWN"),
+            location,
+          }
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+    : []
+  if (!name && objects.length === 0) {
+    return null
+  }
+  return {
+    name: name || "Scene",
+    objectCount,
+    objects,
+    materialsCount,
+  }
+}
+
+function buildSceneMarkdown(scene: SceneInfo): string {
+  return [
+    `Scene: ${scene.name}`,
+    `Object Count: ${scene.objectCount}`,
+    `Materials Count: ${scene.materialsCount}`,
+    ...scene.objects.map((object) => `- ${object.name} (${object.type}) @ ${object.location.join(", ")}`),
+  ].join("\n")
+}
+
 function buildPlanMarkdown(plan: {
   readonly title: string
   readonly summary: string
@@ -314,12 +398,13 @@ async function buildModelingPlan(
   prompt: string,
   image: AttachedImageInput | null,
   previousPlan: ModelingPlan | null,
+  scene: SceneInfo | null,
   env: ServerEnv,
   fetchImpl: FetchLike,
 ): Promise<ModelingPlan> {
   const normalizedPrompt = prompt.replace(/\s+/g, " ").trim()
   const imageReference = image ? describeImageReference(image) : "첨부 이미지 없음"
-  const aiPayload = await requestAiModelingPlan(normalizedPrompt, image, previousPlan, env, fetchImpl)
+  const aiPayload = await requestAiModelingPlan(normalizedPrompt, image, previousPlan, scene, env, fetchImpl)
   const titleSeed = getString(aiPayload.title, normalizedPrompt.slice(0, 28))
   const analysis = getStringList(aiPayload.analysis, [
     image
@@ -364,6 +449,7 @@ async function requestAiModelingPlan(
   prompt: string,
   image: AttachedImageInput | null,
   previousPlan: ModelingPlan | null,
+  scene: SceneInfo | null,
   env: ServerEnv,
   fetchImpl: FetchLike,
 ): Promise<AiPlanPayload> {
@@ -380,6 +466,7 @@ async function requestAiModelingPlan(
         "markdown은 사용자가 읽는 최종 계획서입니다. heading, bullet, table을 포함한 아름다운 Markdown으로 작성하세요.",
         "tags는 상단 배지에 표시될 3~6개의 짧은 한국어 키워드입니다.",
         previousPlan ? `이전 계획 Markdown:\n${previousPlan.markdown}` : "이전 계획 없음",
+        scene ? `현재 Blender Scene:\n${buildSceneMarkdown(scene)}` : "현재 Scene 정보 없음",
       ].join("\n"),
     },
   ]
@@ -538,6 +625,26 @@ async function executeBlenderCodeViaSocket(code: string, configPaths: readonly s
     objectCount: parseObjectCount(output),
     output,
   }
+}
+
+async function getBlenderSceneInfo(configPaths: readonly string[]): Promise<SceneInfo> {
+  const localConfig = loadLocalBlenderMcpConfig(configPaths)
+  if (!localConfig) {
+    throw new Error("config/mcp-servers.local.json에서 Blender MCP 설정을 찾지 못했습니다.")
+  }
+  const response = await sendBlenderSocketCommand(localConfig.host, localConfig.port, "get_scene_info", {})
+  if (response.status === "error") {
+    throw new Error(response.message ?? "Blender scene 정보를 읽는 중 오류가 발생했습니다.")
+  }
+  return parseSceneInfoResponse(response.result)
+}
+
+function parseSceneInfoResponse(result: unknown): SceneInfo {
+  const scene = normalizeSceneInput(result)
+  if (!scene) {
+    throw new Error("Blender scene 응답 형식이 올바르지 않습니다.")
+  }
+  return scene
 }
 
 function sendBlenderSocketCommand(
