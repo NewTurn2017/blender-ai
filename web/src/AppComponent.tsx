@@ -80,10 +80,21 @@ export function App(): ReactElement {
   const [planTags, setPlanTags] = useState<readonly string[]>(DEFAULT_PLAN_TAGS)
   const [streamEvents, setStreamEvents] = useState<readonly StreamEvent[]>([])
   const [lastPlanPrompt, setLastPlanPrompt] = useState("")
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null)
 
   useEffect(() => {
     void refreshConnections()
   }, [])
+
+  useEffect(() => {
+    if (!image) {
+      setImagePreviewUrl(null)
+      return
+    }
+    const nextUrl = URL.createObjectURL(image.file)
+    setImagePreviewUrl(nextUrl)
+    return () => URL.revokeObjectURL(nextUrl)
+  }, [image])
 
   function attachImage(file: File | null): void {
     if (!file) {
@@ -278,7 +289,11 @@ export function App(): ReactElement {
         <section className="chat-stack" aria-live="polite">
           {image ? (
             <article className="attachment-chip">
-              <span className="attachment-icon">IMG</span>
+              {imagePreviewUrl ? (
+                <img className="attachment-preview" src={imagePreviewUrl} alt={`${image.file.name} preview`} />
+              ) : (
+                <span className="attachment-icon">IMG</span>
+              )}
               <span>
                 <strong>{image.file.name}</strong>
                 <small>{formatBytes(image.file.size)}</small>
