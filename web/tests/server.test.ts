@@ -163,6 +163,44 @@ describe('local Blender connector workflow API', () => {
     expect(body.plan.executionPrompt).toContain('브라우저가 전달한 이미지 데이터 포함');
   });
 
+  it('tries the requested premium model before configured fallbacks', async () => {
+    const attemptedModels: string[] = [];
+    const upstream = vi.fn(async (_url: string, init: RequestInit) => {
+      const payload = JSON.parse(String(init.body)) as { model: string };
+      attemptedModels.push(payload.model);
+      if (payload.model === 'gpt-5.5') {
+        return new Response(JSON.stringify({ error: { message: 'model not found', code: 'model_not_found' } }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({
+          title: '고급 모델 fallback 플랜',
+          summary: 'fallback 모델이 전문 계획을 완성했습니다.',
+          analysis: ['fallback 분석'],
+          steps: ['fallback step'],
+          safety: '승인 후 실행'
+        }) } }]
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    const server = createServer({
+      env: { OPENAI_API_KEY: 'sk-test', OPENAI_MODEL: 'gpt-5.5', OPENAI_MODEL_FALLBACKS: 'gpt-4.1,gpt-4o' },
+      fetchImpl: upstream
+    });
+
+    const response = await request(server, '/api/modeling-plan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '고급 모델로 계획해줘' })
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.plan.title).toBe('고급 모델 fallback 플랜');
+    expect(attemptedModels).toEqual(['gpt-5.5', 'gpt-4.1']);
+  });
+
   it('rejects tampered steps for a generated plan', async () => {
     const server = createServer({ env: { OPENAI_API_KEY: 'sk-test' }, fetchImpl: openAiPlanFetch() });
     const planResponse = await request(server, '/api/modeling-plan', {

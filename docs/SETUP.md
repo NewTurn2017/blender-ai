@@ -60,21 +60,21 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 
 ## 3. OpenAI API 키 설정
 
-웹 UI의 `작업 계획 생성`은 OpenAI API로 이미지/요청을 분석합니다.
-
-macOS:
+웹 UI의 `작업 계획 생성`은 OpenAI API로 이미지/요청을 분석합니다. 레포 루트의 `.env.local`을 기본 위치로 사용하세요.
 
 ```bash
-export OPENAI_API_KEY=sk_...
-export OPENAI_MODEL=gpt-4.1-mini
+cp .env.example .env.local
 ```
 
-Windows PowerShell:
+`.env.local`:
 
-```powershell
-$env:OPENAI_API_KEY='sk_...'
-$env:OPENAI_MODEL='gpt-4.1-mini'
+```env
+OPENAI_API_KEY=sk_...
+OPENAI_MODEL=gpt-5.5
+OPENAI_MODEL_FALLBACKS=gpt-4.1,gpt-4o
 ```
+
+환경 변수 우선순위는 `실제 shell env > web/.env.local > web/.env > .env.local > .env` 입니다.
 
 ## 4. GitHub MCP 토큰 설정
 

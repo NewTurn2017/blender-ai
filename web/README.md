@@ -13,11 +13,13 @@
 
 ## AI 계획 생성
 
-`작업 계획 생성`은 서버의 `OPENAI_API_KEY`로 OpenAI API를 호출해 이미지와 요청을 분석합니다.
+`작업 계획 생성`은 서버의 `OPENAI_API_KEY`로 OpenAI API를 호출해 이미지와 요청을 분석합니다. 권장 위치는 레포 루트 `.env.local`입니다.
 
 ```bash
-export OPENAI_API_KEY=sk_...
-export OPENAI_MODEL=gpt-4.1-mini # optional
+cp .env.example .env.local
+# OPENAI_API_KEY=sk_...
+# OPENAI_MODEL=gpt-5.5
+# OPENAI_MODEL_FALLBACKS=gpt-4.1,gpt-4o
 ```
 
 ## 실행

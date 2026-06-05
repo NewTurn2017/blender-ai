@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs"
 import { createConnection } from "node:net"
 import { resolve } from "node:path"
+import { mergeProcessEnv } from "./env"
+
 
 import { serve } from "@hono/node-server"
 import { Hono } from "hono"
@@ -9,6 +11,7 @@ export type ServerEnv = {
   readonly BLENDER_MCP_SERVER_URL?: string | undefined
   readonly OPENAI_API_KEY?: string | undefined
   readonly OPENAI_MODEL?: string | undefined
+  readonly OPENAI_MODEL_FALLBACKS?: string | undefined
 }
 
 type FetchLike = (url: string, init: RequestInit) => Promise<Response>
@@ -73,6 +76,7 @@ type OpenAiChatCompletion = {
   }[]
   readonly error?: {
     readonly message?: string
+    readonly code?: string
   }
 }
 
@@ -93,6 +97,7 @@ export const BLENDER_MODELING_SYSTEM_PROMPT = [
 ].join("\n")
 
 const OPENAI_CHAT_COMPLETIONS_URL = "https://api.openai.com/v1/chat/completions"
+const DEFAULT_PLANNING_MODELS = ["gpt-5.5", "gpt-4.1", "gpt-4o"] as const
 
 export function createServer(deps: ServerDeps = {}): Hono {
   const app = new Hono()
@@ -275,42 +280,74 @@ async function requestAiModelingPlan(
     content.push({ type: "image_url", image_url: { url: image.dataUrl } })
   }
 
-  const response = await fetchImpl(OPENAI_CHAT_COMPLETIONS_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${env.OPENAI_API_KEY}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: env.OPENAI_MODEL ?? "gpt-4.1-mini",
-      temperature: 0.25,
-      response_format: { type: "json_object" },
-      messages: [
-        {
-          role: "system",
-          content: [
-            BLENDER_MODELING_SYSTEM_PROMPT,
-            "You are planning for real Blender execution through MCP, not writing a generic art prompt.",
-            "Return concise Korean JSON. Do not include markdown fences.",
-          ].join("\n"),
-        },
-        {
-          role: "user",
-          content,
-        },
-      ],
-    }),
-  })
+  let lastModelError: string | null = null
+  for (const model of getPlanningModels(env)) {
+    const response = await fetchImpl(OPENAI_CHAT_COMPLETIONS_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.25,
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content: [
+              BLENDER_MODELING_SYSTEM_PROMPT,
+              "You are planning for real Blender execution through MCP, not writing a generic art prompt.",
+              "Return concise Korean JSON. Do not include markdown fences.",
+            ].join("\n"),
+          },
+          {
+            role: "user",
+            content,
+          },
+        ],
+      }),
+    })
 
-  const body = (await response.json()) as OpenAiChatCompletion
-  if (!response.ok) {
-    throw new Error(body.error?.message ?? `OpenAI planning request failed with HTTP ${response.status}`)
+    const body = (await response.json()) as OpenAiChatCompletion
+    if (!response.ok) {
+      const message = body.error?.message ?? `OpenAI planning request failed with HTTP ${response.status}`
+      if (isModelAvailabilityError(response.status, body) && model !== getPlanningModels(env).at(-1)) {
+        lastModelError = `${model}: ${message}`
+        continue
+      }
+      throw new Error(message)
+    }
+
+    const contentText = body.choices?.[0]?.message?.content
+    if (!contentText) {
+      throw new Error("OpenAI planning response did not include content.")
+    }
+    return parseAiPlanPayload(contentText)
   }
-  const contentText = body.choices?.[0]?.message?.content
-  if (!contentText) {
-    throw new Error("OpenAI planning response did not include content.")
-  }
-  return parseAiPlanPayload(contentText)
+
+  throw new Error(lastModelError ?? "OpenAI planning request failed before selecting a model.")
+}
+function getPlanningModels(env: ServerEnv): readonly string[] {
+  const configured = splitModelList(env.OPENAI_MODEL)
+  const fallbacks = splitModelList(env.OPENAI_MODEL_FALLBACKS)
+  return uniqueStrings([
+    ...configured,
+    ...(fallbacks.length > 0 ? fallbacks : DEFAULT_PLANNING_MODELS),
+  ])
+}
+
+function splitModelList(value: string | undefined): readonly string[] {
+  return value?.split(",").map((model) => model.trim()).filter(Boolean) ?? []
+}
+
+function uniqueStrings(values: readonly string[]): readonly string[] {
+  return [...new Set(values)]
+}
+
+function isModelAvailabilityError(status: number, body: OpenAiChatCompletion): boolean {
+  const message = `${body.error?.code ?? ""} ${body.error?.message ?? ""}`
+  return status === 404 || /model|not found|does not exist|unsupported/i.test(message)
 }
 
 function parseAiPlanPayload(content: string): AiPlanPayload {
@@ -536,9 +573,11 @@ function defaultMcpConfigPaths(): readonly string[] {
 }
 
 function processEnvToServerEnv(): ServerEnv {
+  const env = mergeProcessEnv()
   return {
-    ...(process.env["BLENDER_MCP_SERVER_URL"] ? { BLENDER_MCP_SERVER_URL: process.env["BLENDER_MCP_SERVER_URL"] } : {}),
-    ...(process.env["OPENAI_API_KEY"] ? { OPENAI_API_KEY: process.env["OPENAI_API_KEY"] } : {}),
-    ...(process.env["OPENAI_MODEL"] ? { OPENAI_MODEL: process.env["OPENAI_MODEL"] } : {}),
+    ...(env["BLENDER_MCP_SERVER_URL"] ? { BLENDER_MCP_SERVER_URL: env["BLENDER_MCP_SERVER_URL"] } : {}),
+    ...(env["OPENAI_API_KEY"] ? { OPENAI_API_KEY: env["OPENAI_API_KEY"] } : {}),
+    ...(env["OPENAI_MODEL"] ? { OPENAI_MODEL: env["OPENAI_MODEL"] } : {}),
+    ...(env["OPENAI_MODEL_FALLBACKS"] ? { OPENAI_MODEL_FALLBACKS: env["OPENAI_MODEL_FALLBACKS"] } : {}),
   }
 }

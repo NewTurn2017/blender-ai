@@ -36,15 +36,17 @@ bootstrap은 Git/Bun/uv/Node/Blender를 설치 또는 확인하고 `web` 의존�
 
 ## AI 계획 생성 설정
 
-웹 UI의 `작업 계획 생성`은 OpenAI API를 실제 호출합니다. 실행 전에 키를 설정하세요.
+웹 UI의 `작업 계획 생성`은 OpenAI API를 실제 호출합니다. 레포 루트의 `.env.local`에 두는 것을 기본으로 합니다.
 
 ```bash
-export OPENAI_API_KEY=sk_...          # macOS
-# PowerShell: $env:OPENAI_API_KEY='sk_...'
-
-# 선택: 모델 override
-export OPENAI_MODEL=gpt-4.1-mini
+cp .env.example .env.local
+# .env.local 수정:
+# OPENAI_API_KEY=sk_...
+# OPENAI_MODEL=gpt-5.5
+# OPENAI_MODEL_FALLBACKS=gpt-4.1,gpt-4o
 ```
+
+환경 변수 우선순위는 `실제 shell env > web/.env.local > web/.env > .env.local > .env` 입니다.
 
 ## MCP 설정
 
