@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
 
@@ -38,6 +38,41 @@ describe('Minimal Blender AI workflow UI', () => {
 
     expect(screen.getByText(/chair.png/)).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent(/채팅 상단/);
+  });
+
+  it('renders Markdown pipe tables as semantic table layouts', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/mcp/status') {
+        return statusResponse();
+      }
+      if (url === '/api/modeling-plan') {
+        return new Response(JSON.stringify({
+          plan: {
+            id: 'plan_table',
+            title: '테이블 계획',
+            summary: '표 형식 계획을 렌더링합니다.',
+            analysis: ['표 파싱'],
+            steps: ['좌석 구성', '재질 지정'],
+            safety: '실행 전 승인 필요',
+            markdown: '# 테이블 계획\n\n| 단계 | 작업 | 상태 |\n| --- | :---: | ---: |\n| 1 | 좌석 구성 | 완료 |\n| 2 | 재질 지정 | 대기 |',
+            tags: ['표', '계획', '렌더링'],
+          }
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('{}', { status: 404, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText(/모델링 요청/i), { target: { value: '표가 있는 계획을 만들어줘' } });
+    fireEvent.click(screen.getByRole('button', { name: /작업 계획 생성/i }));
+
+    const table = await screen.findByRole('table');
+    expect(within(table).getByRole('columnheader', { name: '단계' })).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: '작업' })).toBeInTheDocument();
+    expect(within(table).getByRole('cell', { name: '재질 지정' })).toBeInTheDocument();
+    expect(within(table).getByRole('cell', { name: '대기' })).toBeInTheDocument();
   });
 
   it('plans from prompt and image data then approves connector execution', async () => {

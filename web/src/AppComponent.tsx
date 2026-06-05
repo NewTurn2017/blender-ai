@@ -33,6 +33,8 @@ type StreamEvent = {
 
 type LedStatus = "checking" | "online" | "offline" | "missing"
 type WorkflowStatus = "idle" | "planning" | "planned" | "executing" | "complete" | "error"
+type TableAlignment = "left" | "center" | "right"
+
 
 type ConnectionState = {
   readonly server: LedStatus
@@ -441,6 +443,12 @@ function renderMarkdownBlocks(markdown: string): ReactElement[] {
     if (!line.trim()) {
       continue
     }
+    const table = parseMarkdownTable(lines, index)
+    if (table) {
+      blocks.push(renderMarkdownTable(table, index))
+      index = table.nextIndex - 1
+      continue
+    }
     if (line.startsWith("### ")) {
       blocks.push(<h4 key={index}>{line.slice(4)}</h4>)
       continue
@@ -465,13 +473,133 @@ function renderMarkdownBlocks(markdown: string): ReactElement[] {
       blocks.push(<p className="markdown-bullet" key={index}>{line.slice(2)}</p>)
       continue
     }
-    if (line.includes("|")) {
-      blocks.push(<pre className="markdown-table" key={index}>{line}</pre>)
-      continue
-    }
     blocks.push(<p key={index}>{line}</p>)
   }
   return blocks
+}
+
+function parseMarkdownTable(lines: readonly string[], startIndex: number): {
+  readonly headers: readonly string[]
+  readonly alignments: readonly TableAlignment[]
+  readonly rows: readonly (readonly string[])[]
+  readonly nextIndex: number
+} | null {
+  const headerLine = lines[startIndex]?.trimEnd() ?? ""
+  const separatorLine = lines[startIndex + 1]?.trimEnd() ?? ""
+  if (!headerLine.includes("|") || !isMarkdownTableSeparator(separatorLine)) {
+    return null
+  }
+
+  const headers = splitMarkdownTableRow(headerLine)
+  const alignments = splitMarkdownTableRow(separatorLine).map(getMarkdownTableAlignment)
+  if (headers.length < 2 || alignments.length < 2) {
+    return null
+  }
+
+  const rows: string[][] = []
+  let nextIndex = startIndex + 2
+  while (nextIndex < lines.length) {
+    const rowLine = lines[nextIndex]?.trimEnd() ?? ""
+    if (!rowLine.trim() || !rowLine.includes("|") || isMarkdownTableSeparator(rowLine)) {
+      break
+    }
+    rows.push(splitMarkdownTableRow(rowLine))
+    nextIndex += 1
+  }
+
+  const columnCount = Math.max(headers.length, alignments.length, ...rows.map((row) => row.length))
+  return {
+    headers: normalizeMarkdownTableRow(headers, columnCount),
+    alignments: normalizeMarkdownTableAlignments(alignments, columnCount),
+    rows: rows.map((row) => normalizeMarkdownTableRow(row, columnCount)),
+    nextIndex,
+  }
+}
+
+function renderMarkdownTable(
+  table: {
+    readonly headers: readonly string[]
+    readonly alignments: readonly TableAlignment[]
+    readonly rows: readonly (readonly string[])[]
+  },
+  key: number,
+): ReactElement {
+  return (
+    <div className="markdown-table-shell" key={key}>
+      <table className="markdown-table">
+        <thead>
+          <tr>
+            {table.headers.map((cell, columnIndex) => (
+              <th data-align={table.alignments[columnIndex] ?? "left"} key={`header-${columnIndex}`}>
+                {cell}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((row, rowIndex) => (
+            <tr key={`row-${rowIndex}`}>
+              {row.map((cell, columnIndex) => (
+                <td data-align={table.alignments[columnIndex] ?? "left"} key={`cell-${rowIndex}-${columnIndex}`}>
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function isMarkdownTableSeparator(line: string): boolean {
+  const cells = splitMarkdownTableRow(line)
+  return cells.length >= 2 && cells.every((cell) => /^:?-{3,}:?$/.test(cell.trim()))
+}
+
+function splitMarkdownTableRow(line: string): string[] {
+  const trimmed = line.trim()
+  const withoutLeadingPipe = trimmed.startsWith("|") ? trimmed.slice(1) : trimmed
+  const row = withoutLeadingPipe.endsWith("|") ? withoutLeadingPipe.slice(0, -1) : withoutLeadingPipe
+  const cells: string[] = []
+  let cell = ""
+
+  for (let index = 0; index < row.length; index += 1) {
+    const character = row[index]
+    if (character === "\\" && row[index + 1] === "|") {
+      cell += "|"
+      index += 1
+      continue
+    }
+    if (character === "|") {
+      cells.push(cell.trim())
+      cell = ""
+      continue
+    }
+    cell += character
+  }
+
+  cells.push(cell.trim())
+  return cells
+}
+
+function getMarkdownTableAlignment(separatorCell: string): TableAlignment {
+  const cell = separatorCell.trim()
+  if (cell.startsWith(":") && cell.endsWith(":")) {
+    return "center"
+  }
+  if (cell.endsWith(":")) {
+    return "right"
+  }
+  return "left"
+}
+
+function normalizeMarkdownTableRow(cells: readonly string[], columnCount: number): string[] {
+  return Array.from({ length: columnCount }, (_, index) => cells[index] ?? "")
+}
+
+function normalizeMarkdownTableAlignments(alignments: readonly TableAlignment[], columnCount: number): TableAlignment[] {
+  return Array.from({ length: columnCount }, (_, index) => alignments[index] ?? "left")
 }
 
 function fallbackMarkdown(plan: ModelingPlan): string {

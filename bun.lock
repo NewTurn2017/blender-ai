@@ -24,6 +24,7 @@
         "@types/bun": "latest",
         "@types/react": "latest",
         "@types/react-dom": "latest",
+        "bun-types": "^1.3.14",
         "jsdom": "latest",
         "vitest": "latest",
       },
