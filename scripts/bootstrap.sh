@@ -49,13 +49,10 @@ cat <<'MSG'
 설치 완료.
 
 다음 단계:
-  1) GitHub MCP용 PAT를 만들고 환경 변수로 설정
-     export GITHUB_PERSONAL_ACCESS_TOKEN=ghp_...
-
-  2) MCP 클라이언트 설정 파일 생성
+  1) MCP 클라이언트 설정 파일 생성
      bun run mcp:config
 
-  3) 웹 UI/API 동시 실행
+  2) 웹 UI/API 동시 실행
      bun run dev
 
 MSG

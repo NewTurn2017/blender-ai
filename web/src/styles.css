@@ -255,19 +255,20 @@ h1 {
 .notice-copy,
 .plan-card,
 .thinking-card,
+.execution-card,
 .progress-stream {
   animation: rise-in 220ms ease-out both;
 }
 
 .attachment-chip {
   width: fit-content;
-  max-width: min(100%, 520px);
   display: inline-flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px 10px 10px;
+  justify-content: center;
+  gap: 10px;
+  padding: 8px;
   border: 1px solid rgba(112, 222, 255, 0.26);
-  border-radius: 18px;
+  border-radius: 22px;
   background: rgba(6, 18, 33, 0.78);
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.32);
 }
@@ -285,40 +286,23 @@ h1 {
 }
 
 .attachment-preview {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
+  width: 96px;
+  height: 96px;
+  border-radius: 18px;
   object-fit: cover;
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 8px 18px rgba(0, 0, 0, 0.28);
 }
 
-.attachment-chip span:nth-child(2) {
-  display: grid;
-  gap: 3px;
-}
-
-.attachment-chip strong {
-  max-width: min(58vw, 360px);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: #f4feff;
-}
-
-.attachment-chip small {
-  color: #9fb9c7;
-  font-weight: 800;
-}
-
 .attachment-chip button {
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   color: #d9f8ff;
   cursor: pointer;
   background: rgba(255, 255, 255, 0.08);
 }
+
 
 .notice-copy {
   width: fit-content;
@@ -336,6 +320,7 @@ h1 {
 .composer-card,
 .plan-card,
 .thinking-card,
+.execution-card,
 .progress-stream {
   border: 1px solid rgba(152, 224, 255, 0.24);
   background: linear-gradient(180deg, rgba(7, 17, 32, 0.82), rgba(4, 9, 18, 0.88));
@@ -428,6 +413,26 @@ h1 {
   box-shadow: none;
 }
 
+.button-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.button-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(4, 16, 26, 0.18);
+  border-top-color: rgba(4, 16, 26, 0.92);
+  border-radius: 50%;
+  animation: rotate 0.75s linear infinite;
+}
+
+.execution-pill .button-spinner {
+  border-color: rgba(223, 249, 255, 0.18);
+  border-top-color: rgba(223, 249, 255, 0.92);
+}
+
 .file-action {
   position: relative;
   color: #e5fbff;
@@ -455,7 +460,8 @@ h1 {
   padding: clamp(16px, 3vw, 24px);
 }
 
-.thinking-card {
+.thinking-card,
+.execution-card {
   position: relative;
   overflow: hidden;
   display: grid;
@@ -513,6 +519,32 @@ h1 {
   margin: 0;
   color: #b6d2df;
   line-height: 1.66;
+}
+
+.execution-card {
+  grid-template-columns: auto 1fr auto;
+}
+
+.execution-orb {
+  background: radial-gradient(circle, rgba(244, 254, 255, 0.95) 0 10%, rgba(88, 255, 154, 0.5) 24%, rgba(88, 232, 255, 0.2) 48%, transparent 66%);
+  box-shadow: 0 0 36px rgba(88, 255, 154, 0.44), 0 0 76px rgba(88, 232, 255, 0.18);
+}
+
+.execution-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid rgba(88, 255, 154, 0.28);
+  border-radius: 999px;
+  padding: 10px 12px;
+  color: #dff9ff;
+  background: rgba(88, 255, 154, 0.08);
+}
+
+.execution-pill strong {
+  font-size: 0.82rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .thinking-steps,
@@ -645,7 +677,16 @@ h1 {
   box-shadow: 0 0 12px rgba(88, 232, 255, 0.62);
 }
 
-.markdown-table-shell {
+.markdown-code {
+  margin: 0;
+  overflow-x: auto;
+  border-radius: 14px;
+  padding: 10px;
+  color: #dff9ff;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.markdown-table-wrap {
   overflow-x: auto;
   border: 1px solid rgba(152, 224, 255, 0.18);
   border-radius: 16px;
@@ -687,6 +728,10 @@ h1 {
   border-bottom: 0;
 }
 
+.markdown-table tbody tr:nth-child(even) td {
+  background: rgba(88, 232, 255, 0.04);
+}
+
 .markdown-table [data-align="center"] {
   text-align: center;
 }
@@ -710,13 +755,22 @@ h1 {
 
 .progress-stream li {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto 1fr auto;
   gap: 4px 10px;
   align-items: center;
   border: 1px solid rgba(152, 224, 255, 0.14);
   border-radius: 16px;
   padding: 10px 12px;
   background: rgba(216, 246, 255, 0.06);
+}
+
+.progress-stream li[data-state="pending"] {
+  border-color: rgba(88, 255, 154, 0.26);
+  box-shadow: 0 0 0 1px rgba(88, 255, 154, 0.08);
+}
+
+.progress-stream li[data-state="error"] {
+  border-color: rgba(255, 82, 119, 0.28);
 }
 
 .progress-stream li > span {
@@ -734,7 +788,29 @@ h1 {
   color: #f4feff;
 }
 
+.progress-stream em {
+  justify-self: end;
+  color: #dff9ff;
+  font-style: normal;
+  font-size: 0.72rem;
+  font-weight: 900;
+}
+
+.progress-stream li[data-state="pending"] em::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 6px;
+  border: 2px solid rgba(223, 249, 255, 0.22);
+  border-top-color: rgba(223, 249, 255, 0.92);
+  border-radius: 50%;
+  vertical-align: -1px;
+  animation: rotate 0.75s linear infinite;
+}
+
 .progress-stream p {
+  grid-column: 2 / 4;
   margin: 0;
   color: #9fb9c7;
   line-height: 1.45;
@@ -838,4 +914,5 @@ h1 {
   .primary-action,
   .approve-action,
   .file-action { width: 100%; }
+  .execution-card { grid-template-columns: 1fr; }
 }

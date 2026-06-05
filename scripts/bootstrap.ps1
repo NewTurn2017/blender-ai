@@ -40,6 +40,5 @@ bun install
 
 Write-Host ""
 Write-Host "설치 완료. 새 터미널을 열어 PATH를 갱신한 뒤 아래를 실행하세요."
-Write-Host "  `$env:GITHUB_PERSONAL_ACCESS_TOKEN='ghp_...'"
 Write-Host "  bun run mcp:config"
 Write-Host "  bun run dev"

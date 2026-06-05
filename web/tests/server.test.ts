@@ -119,6 +119,27 @@ describe('Blender AI local API server', () => {
     expect(body.mcp.detail).toMatch(/MCP endpoint/);
     expect(upstream).not.toHaveBeenCalled();
   });
+
+  it('returns current Blender scene components through the local scene endpoint', async () => {
+    const blenderSceneReader = vi.fn(async () => ({
+      name: 'Scene',
+      objectCount: 2,
+      materialsCount: 1,
+      objects: [
+        { name: 'BlenderAI_BaseSphere', type: 'MESH', location: [0, 0, 1.2] },
+        { name: 'Area', type: 'LIGHT', location: [1, -2, 3] }
+      ]
+    }));
+    const server = createServer({ env: {}, fetchImpl: vi.fn(), blenderSceneReader });
+
+    const response = await request(server, '/api/blender/scene');
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.scene.objectCount).toBe(2);
+    expect(body.scene.objects[0].name).toBe('BlenderAI_BaseSphere');
+    expect(blenderSceneReader).toHaveBeenCalledOnce();
+  });
 });
 
 describe('local Blender connector workflow API', () => {

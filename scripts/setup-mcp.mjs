@@ -7,10 +7,9 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const args = process.argv.slice(2)
 const dryRun = args.includes("--dry-run")
 const writeClaude = args.includes("--write-claude")
-const githubToken = getOption("github-token") ?? process.env.GITHUB_PERSONAL_ACCESS_TOKEN ?? "ghp_replace_with_your_token"
 const blenderHost = getOption("blender-host") ?? "localhost"
 const blenderPort = getOption("blender-port") ?? "9876"
-const config = buildConfig({ githubToken, blenderHost, blenderPort })
+const config = buildConfig({ blenderHost, blenderPort })
 const localConfigPath = resolve(repoRoot, "config/mcp-servers.local.json")
 
 if (!dryRun) {
@@ -19,11 +18,7 @@ if (!dryRun) {
 }
 
 console.log(`MCP config ${dryRun ? "preview" : "written"}: ${localConfigPath}`)
-console.log(JSON.stringify(maskSecretConfig(config), null, 2))
-
-if (githubToken === "ghp_replace_with_your_token") {
-  console.log("\nGitHub MCP를 쓰려면 GITHUB_PERSONAL_ACCESS_TOKEN을 설정하거나 --github-token=... 옵션을 사용하세요.")
-}
+console.log(JSON.stringify(config, null, 2))
 
 if (writeClaude) {
   const claudePath = getClaudeDesktopConfigPath()
@@ -48,38 +43,8 @@ function buildConfig(options) {
           BLENDER_PORT: options.blenderPort,
         },
       },
-      github: {
-        command: process.platform === "win32" ? "npx.cmd" : "npx",
-        args: ["-y", "@modelcontextprotocol/server-github"],
-        env: {
-          GITHUB_PERSONAL_ACCESS_TOKEN: options.githubToken,
-        },
-      },
     },
   }
-}
-
-function maskSecretConfig(config) {
-  return {
-    ...config,
-    mcpServers: {
-      ...config.mcpServers,
-      github: {
-        ...config.mcpServers.github,
-        env: {
-          ...config.mcpServers.github.env,
-          GITHUB_PERSONAL_ACCESS_TOKEN: maskToken(config.mcpServers.github.env.GITHUB_PERSONAL_ACCESS_TOKEN),
-        },
-      },
-    },
-  }
-}
-
-function maskToken(token) {
-  if (!token || token === "ghp_replace_with_your_token") {
-    return token
-  }
-  return "<set>"
 }
 
 function writeMergedClaudeConfig(path, nextConfig) {

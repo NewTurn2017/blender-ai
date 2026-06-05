@@ -1,6 +1,6 @@
 # Blender AI
 
-Blender AI는 로컬 웹 UI, Blender MCP 연결, GitHub MCP 설정을 한 레포지토리에서 끝내는 모노레포입니다. 새 Windows/Mac PC에서도 이 레포만 내려받으면 필요한 설치 순서와 설정 파일을 같은 위치에서 관리할 수 있습니다.
+Blender AI는 로컬 웹 UI와 Blender MCP 연결을 한 레포지토리에서 끝내는 모노레포입니다. 새 Windows/Mac PC에서도 이 레포만 내려받으면 필요한 설치 순서와 설정 파일을 같은 위치에서 관리할 수 있습니다.
 
 ## 구성
 
@@ -50,13 +50,9 @@ cp .env.example .env.local
 
 ## MCP 설정
 
-GitHub MCP까지 포함한 클라이언트 설정 파일을 생성합니다.
+Blender MCP 클라이언트 설정 파일을 생성합니다.
 
 ```bash
-# GitHub MCP용 PAT 설정 후 실행
-export GITHUB_PERSONAL_ACCESS_TOKEN=ghp_...   # macOS
-# PowerShell: $env:GITHUB_PERSONAL_ACCESS_TOKEN='ghp_...'
-
 bun run mcp:config
 ```
 
@@ -92,7 +88,7 @@ bun run mcp:check
 
 ## 전체 설치 문서
 
-처음 PC 기준 순서, GitHub PAT 발급, Blender add-on 설치, MCP 클라이언트 설정은 아래 문서에 정리했습니다.
+처음 PC 기준 순서, Blender add-on 설치, MCP 클라이언트 설정은 아래 문서에 정리했습니다.
 
 - [docs/SETUP.md](docs/SETUP.md)
 

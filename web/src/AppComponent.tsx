@@ -57,6 +57,24 @@ type McpStatusResponse = {
   readonly error?: string
 }
 
+type SceneObject = {
+  readonly name: string
+  readonly type: string
+  readonly location: readonly number[]
+}
+
+type SceneInfo = {
+  readonly name: string
+  readonly objectCount: number
+  readonly objects: readonly SceneObject[]
+  readonly materialsCount: number
+}
+
+type SceneResponse = {
+  readonly scene?: SceneInfo
+  readonly error?: string
+}
+
 type AttachedImage = {
   readonly file: File
 }
@@ -82,6 +100,7 @@ export function App(): ReactElement {
   const [planTags, setPlanTags] = useState<readonly string[]>(DEFAULT_PLAN_TAGS)
   const [streamEvents, setStreamEvents] = useState<readonly StreamEvent[]>([])
   const [lastPlanPrompt, setLastPlanPrompt] = useState("")
+  const [sceneInfo, setSceneInfo] = useState<SceneInfo | null>(null)
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null)
 
   useEffect(() => {
@@ -182,6 +201,22 @@ export function App(): ReactElement {
     ])
   }
 
+  async function refreshScene(reason = "현재 Blender scene 구성 요소를 가져오는 중입니다."): Promise<void> {
+    pushStream("server", "구성 요소 조회", reason)
+    try {
+      const response = await fetch("/api/blender/scene")
+      const body = (await response.json()) as SceneResponse
+      if (!response.ok || !body.scene) {
+        throw new Error(body.error ?? "Blender scene 정보를 가져오지 못했습니다.")
+      }
+      setSceneInfo(body.scene)
+      pushStream("blender", "구성 요소 동기화", `${body.scene.objectCount} objects · ${body.scene.materialsCount} materials`)
+    } catch (error) {
+      pushStream("error", "구성 요소 조회 실패", error instanceof Error ? error.message : "Blender scene 정보를 가져오지 못했습니다.")
+      setNotice(error instanceof Error ? error.message : "Blender scene 정보를 가져오지 못했습니다.")
+    }
+  }
+
   const canRegenerate =
     Boolean(plan) && prompt.trim().length > 0 && prompt.trim() !== lastPlanPrompt.trim() && status !== "planning" && status !== "executing"
 
@@ -211,8 +246,12 @@ export function App(): ReactElement {
           }
         : undefined
 
-      pushStream("planner", "플래너 컨텍스트 구성", `${imagePayload ? `이미지 ${imagePayload.name} 포함` : "텍스트 요청만 사용"} · 이전 계획 ${previousPlan ? "포함" : "없음"}`)
-      pushStream("model", "OpenAI 플래너 호출", "요청, 이미지 메타데이터, 이전 Markdown 계획을 서버로 전송했습니다.")
+      pushStream(
+        "planner",
+        "플래너 컨텍스트 구성",
+        `${imagePayload ? `이미지 ${imagePayload.name} 포함` : "텍스트 요청만 사용"} · 이전 계획 ${previousPlan ? "포함" : "없음"} · scene ${sceneInfo ? `${sceneInfo.objectCount} objects` : "없음"}`,
+      )
+      pushStream("model", "OpenAI 플래너 호출", "요청, 이미지 메타데이터, 이전 Markdown 계획, 현재 Scene 구성 요소를 서버로 전송했습니다.")
       const response = await fetch("/api/modeling-plan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -220,6 +259,7 @@ export function App(): ReactElement {
           prompt,
           ...(imagePayload ? { image: imagePayload } : {}),
           ...(previousPlan ? { previousPlan } : {}),
+          ...(sceneInfo ? { scene: sceneInfo } : {}),
         }),
       })
       const body = (await response.json()) as Partial<PlanResponse> & { readonly error?: string }
@@ -264,6 +304,7 @@ export function App(): ReactElement {
       pushStream("blender", "Blender MCP socket 전송", `${body.connector ?? "blender-mcp-socket"} · 생성/수정 오브젝트 ${body.objectCount ?? 0}개`)
       pushStream("done", "실행 완료", body.message ?? "Blender MCP 실행 완료")
       setNotice(`${body.message} · 생성/수정 오브젝트 ${body.objectCount ?? 0}개`)
+      await refreshScene("실행 완료 후 최신 Scene 구성 요소를 다시 읽는 중입니다.")
       void refreshConnections()
     } catch (error) {
       setStatus("error")
@@ -283,6 +324,9 @@ export function App(): ReactElement {
             <button type="button" className="refresh-status" aria-label="서버 및 MCP 상태 새로고침" onClick={() => void refreshConnections()}>
               ↻
             </button>
+            <button type="button" className="refresh-status" aria-label="Blender 구성 요소 가져오기" onClick={() => void refreshScene()}>
+              ◫
+            </button>
           </div>
         </header>
 
@@ -296,10 +340,6 @@ export function App(): ReactElement {
               ) : (
                 <span className="attachment-icon">IMG</span>
               )}
-              <span>
-                <strong>{image.file.name}</strong>
-                <small>{formatBytes(image.file.size)}</small>
-              </span>
               <button type="button" aria-label="첨부 이미지 제거" onClick={() => setImage(null)}>
                 ×
               </button>
@@ -307,8 +347,10 @@ export function App(): ReactElement {
           ) : null}
           {status === "planning" ? <ThinkingCard /> : null}
 
+          {status === "executing" ? <ExecutionCard /> : null}
           {plan ? <PlanCard plan={plan} tags={planTags} onTagsChange={setPlanTags} /> : null}
-          {streamEvents.length > 0 ? <ProgressStream events={streamEvents} /> : null}
+          {sceneInfo ? <SceneComponentsCard scene={sceneInfo} /> : null}
+          {streamEvents.length > 0 ? <ProgressStream events={streamEvents} status={status} /> : null}
           {notice ? <p className="notice-copy" role="status">{notice}</p> : null}
         </section>
 
@@ -343,10 +385,10 @@ export function App(): ReactElement {
             </label>
             <div className="run-actions">
               <button type="submit" className="primary-action" disabled={status === "planning" || status === "executing" || !prompt.trim()}>
-                {status === "planning" ? "계획 생성 중" : canRegenerate ? "수정 계획 재생성" : "작업 계획 생성"}
+                {status === "planning" ? <ButtonBusy label="계획 생성 중" /> : canRegenerate ? "수정 계획 재생성" : "작업 계획 생성"}
               </button>
               <button type="button" className="approve-action" disabled={!plan || status === "executing"} onClick={() => void executePlan()}>
-                {status === "executing" ? "Blender 실행 중" : "Blender 실행"}
+                {status === "executing" ? <ButtonBusy label="Blender 실행 중" /> : "Blender 실행"}
               </button>
             </div>
           </div>
@@ -414,18 +456,89 @@ function PlanCard(props: {
   )
 }
 
-function ProgressStream(props: { readonly events: readonly StreamEvent[] }): ReactElement {
+function SceneComponentsCard(props: { readonly scene: SceneInfo }): ReactElement {
+  return (
+    <article className="plan-card scene-card" aria-label="현재 Blender 구성 요소">
+      <p className="eyebrow">LIVE SCENE COMPONENTS</p>
+      <h2>{props.scene.name}</h2>
+      <p>{props.scene.objectCount} objects · {props.scene.materialsCount} materials</p>
+      <div className="markdown-table-wrap">
+        <table className="markdown-table scene-table">
+          <thead>
+            <tr>
+              <th>이름</th>
+              <th>타입</th>
+              <th>좌표</th>
+            </tr>
+          </thead>
+          <tbody>
+            {props.scene.objects.map((object) => (
+              <tr key={object.name}>
+                <td>{object.name}</td>
+                <td>{object.type}</td>
+                <td>{object.location.join(", ")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </article>
+  )
+}
+
+function ExecutionCard(): ReactElement {
+  return (
+    <article className="execution-card" aria-label="Blender 실행이 진행 중">
+      <div className="thinking-orb execution-orb" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </div>
+      <div>
+        <p className="eyebrow">BLENDER EXECUTION</p>
+        <h2>Blender Python 생성 및 MCP 실행 중</h2>
+        <p>승인된 계획을 bpy 스크립트로 변환하고 Blender add-on socket으로 전송하고 있습니다.</p>
+      </div>
+      <div className="execution-pill">
+        <span className="button-spinner" aria-hidden="true" />
+        <strong>진행 중</strong>
+      </div>
+    </article>
+  )
+}
+
+function ButtonBusy(props: { readonly label: string }): ReactElement {
+  return (
+    <span className="button-busy">
+      <span className="button-spinner" aria-hidden="true" />
+      {props.label}
+    </span>
+  )
+}
+
+function ProgressStream(props: { readonly events: readonly StreamEvent[]; readonly status: WorkflowStatus }): ReactElement {
+  const pending = props.status === "planning" || props.status === "executing"
   return (
     <aside className="progress-stream" aria-label="플래너 진행 과정 스트림">
       <p className="eyebrow">LIVE PLANNER STREAM</p>
       <ol>
-        {props.events.map((event) => (
-          <li key={event.id} data-phase={event.phase}>
-            <span>{event.phase}</span>
-            <strong>{event.title}</strong>
-            <p>{event.detail}</p>
-          </li>
-        ))}
+        {props.events.map((event, index) => {
+          const state =
+            event.phase === "error"
+              ? "error"
+              : pending && index === props.events.length - 1
+                ? "pending"
+                : "complete"
+
+          return (
+            <li key={event.id} data-phase={event.phase} data-state={state}>
+              <span>{event.phase}</span>
+              <strong>{event.title}</strong>
+              <em>{state === "pending" ? "진행 중" : state === "error" ? "오류" : "완료"}</em>
+              <p>{event.detail}</p>
+            </li>
+          )
+        })}
       </ol>
     </aside>
   )
@@ -471,6 +584,10 @@ function renderMarkdownBlocks(markdown: string): ReactElement[] {
     }
     if (line.startsWith("- ")) {
       blocks.push(<p className="markdown-bullet" key={index}>{line.slice(2)}</p>)
+      continue
+    }
+    if (line.includes("|")) {
+      blocks.push(<pre className="markdown-code" key={index}>{line}</pre>)
       continue
     }
     blocks.push(<p key={index}>{line}</p>)
@@ -525,7 +642,7 @@ function renderMarkdownTable(
   key: number,
 ): ReactElement {
   return (
-    <div className="markdown-table-shell" key={key}>
+    <div className="markdown-table-wrap" key={key}>
       <table className="markdown-table">
         <thead>
           <tr>
@@ -653,15 +770,6 @@ function ledStatusCopy(status: LedStatus): string {
   }
 }
 
-function formatBytes(size: number): string {
-  if (size < 1024) {
-    return `${size} B`
-  }
-  if (size < 1024 * 1024) {
-    return `${Math.round(size / 102.4) / 10} KB`
-  }
-  return `${Math.round(size / 1024 / 102.4) / 10} MB`
-}
 
 function readImageDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
