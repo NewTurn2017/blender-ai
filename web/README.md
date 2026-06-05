@@ -11,6 +11,8 @@
 
 `/api/mcp/status`는 로컬 API 서버와 `BLENDER_MCP_SERVER_URL` 연결 상태를 LED UI에 표시합니다.
 
+계획 결과는 Markdown 문서로 렌더링되며, 상단 배지는 UI에서 직접 수정할 수 있습니다. 기존 계획이 있는 상태에서 모델링 요청을 바꾸면 `수정 계획 재생성` 버튼이 나타나고, 이전 Markdown 계획을 포함해 다시 플래닝합니다. 계획 생성/실행 중에는 요청, 모델 호출, 서버 전송, Blender MCP 전송 과정을 스트림 카드로 표시합니다.
+
 ## AI 계획 생성
 
 `작업 계획 생성`은 서버의 `OPENAI_API_KEY`로 OpenAI API를 호출해 이미지와 요청을 분석합니다. 권장 위치는 레포 루트 `.env.local`입니다.

@@ -9,6 +9,8 @@ type ModelingPlan = {
   readonly steps: readonly string[]
   readonly safety: string
   readonly executionPrompt?: string
+  readonly markdown?: string
+  readonly tags?: readonly string[]
 }
 
 type PlanResponse = {
@@ -20,6 +22,13 @@ type ExecuteResponse = {
   readonly objectCount: number
   readonly message: string
   readonly connector?: string
+}
+
+type StreamEvent = {
+  readonly id: number
+  readonly phase: "user" | "planner" | "model" | "server" | "blender" | "done" | "error"
+  readonly title: string
+  readonly detail: string
 }
 
 type LedStatus = "checking" | "online" | "offline" | "missing"
@@ -58,6 +67,7 @@ const INITIAL_CONNECTION: ConnectionState = {
 }
 
 const WAVE_BARS = [12, 18, 28, 46, 76, 38, 22, 34, 58, 96, 54, 30, 18, 26, 42, 72, 40, 24, 14] as const
+const DEFAULT_PLAN_TAGS = ["형태 분석", "재질 추론", "MCP 실행 패키지"] as const
 
 export function App(): ReactElement {
   const [prompt, setPrompt] = useState("")
@@ -67,6 +77,9 @@ export function App(): ReactElement {
   const [notice, setNotice] = useState<string | null>(null)
   const [connection, setConnection] = useState<ConnectionState>(INITIAL_CONNECTION)
   const [isDraggingImage, setIsDraggingImage] = useState(false)
+  const [planTags, setPlanTags] = useState<readonly string[]>(DEFAULT_PLAN_TAGS)
+  const [streamEvents, setStreamEvents] = useState<readonly StreamEvent[]>([])
+  const [lastPlanPrompt, setLastPlanPrompt] = useState("")
 
   useEffect(() => {
     void refreshConnections()
@@ -94,8 +107,9 @@ export function App(): ReactElement {
 
   function onPromptChange(value: string): void {
     setPrompt(value)
-    setPlan(null)
-    setStatus("idle")
+    if (!plan) {
+      setStatus("idle")
+    }
     if (notice) {
       setNotice(null)
     }
@@ -143,6 +157,21 @@ export function App(): ReactElement {
     }
   }
 
+  function pushStream(phase: StreamEvent["phase"], title: string, detail: string): void {
+    setStreamEvents((events) => [
+      ...events,
+      {
+        id: Date.now() + events.length,
+        phase,
+        title,
+        detail,
+      },
+    ])
+  }
+
+  const canRegenerate =
+    Boolean(plan) && prompt.trim().length > 0 && prompt.trim() !== lastPlanPrompt.trim() && status !== "planning" && status !== "executing"
+
   async function generatePlan(): Promise<void> {
     if (!prompt.trim()) {
       setStatus("error")
@@ -150,9 +179,15 @@ export function App(): ReactElement {
       return
     }
 
+    const previousPlan = plan
+    const isRegenerating = Boolean(previousPlan)
     setStatus("planning")
     setNotice(null)
-    setPlan(null)
+    if (!isRegenerating) {
+      setPlan(null)
+    }
+    setStreamEvents([])
+    pushStream("user", isRegenerating ? "수정 요청 수신" : "모델링 요청 수신", prompt.trim())
     try {
       const imagePayload = image
         ? {
@@ -163,12 +198,15 @@ export function App(): ReactElement {
           }
         : undefined
 
+      pushStream("planner", "플래너 컨텍스트 구성", `${imagePayload ? `이미지 ${imagePayload.name} 포함` : "텍스트 요청만 사용"} · 이전 계획 ${previousPlan ? "포함" : "없음"}`)
+      pushStream("model", "OpenAI 플래너 호출", "요청, 이미지 메타데이터, 이전 Markdown 계획을 서버로 전송했습니다.")
       const response = await fetch("/api/modeling-plan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           prompt,
           ...(imagePayload ? { image: imagePayload } : {}),
+          ...(previousPlan ? { previousPlan } : {}),
         }),
       })
       const body = (await response.json()) as Partial<PlanResponse> & { readonly error?: string }
@@ -176,10 +214,14 @@ export function App(): ReactElement {
         throw new Error(body.error ?? "작업 계획 생성에 실패했습니다.")
       }
       setPlan(body.plan)
+      setPlanTags(body.plan.tags?.length ? body.plan.tags : DEFAULT_PLAN_TAGS)
+      setLastPlanPrompt(prompt.trim())
       setStatus("planned")
-      setNotice("전문 Blender 시스템 프롬프트로 실행 계획을 만들었습니다.")
+      pushStream("done", isRegenerating ? "수정 계획 재생성 완료" : "Markdown 계획 생성 완료", `${body.plan.title} · ${body.plan.steps.length} execution steps`)
+      setNotice(isRegenerating ? "수정 요청을 반영해 Markdown 작업 계획을 재생성했습니다." : "전문 Blender 시스템 프롬프트로 Markdown 실행 계획을 만들었습니다.")
     } catch (error) {
       setStatus("error")
+      pushStream("error", "계획 생성 실패", error instanceof Error ? error.message : "작업 계획 생성에 실패했습니다.")
       setNotice(error instanceof Error ? error.message : "작업 계획 생성에 실패했습니다.")
     }
   }
@@ -193,6 +235,8 @@ export function App(): ReactElement {
 
     setStatus("executing")
     setNotice(null)
+    pushStream("server", "승인 계획 실행 요청", `planId=${plan.id} · steps=${plan.steps.length}`)
+    pushStream("model", "Blender Python 생성", "승인된 Markdown 계획을 실행 가능한 bpy 스크립트로 변환 중입니다.")
     try {
       const response = await fetch("/api/local-connector/execute", {
         method: "POST",
@@ -204,10 +248,13 @@ export function App(): ReactElement {
         throw new Error(body.error ?? "Blender MCP 실행에 실패했습니다.")
       }
       setStatus("complete")
+      pushStream("blender", "Blender MCP socket 전송", `${body.connector ?? "blender-mcp-socket"} · 생성/수정 오브젝트 ${body.objectCount ?? 0}개`)
+      pushStream("done", "실행 완료", body.message ?? "Blender MCP 실행 완료")
       setNotice(`${body.message} · 생성/수정 오브젝트 ${body.objectCount ?? 0}개`)
       void refreshConnections()
     } catch (error) {
       setStatus("error")
+      pushStream("error", "Blender 실행 실패", error instanceof Error ? error.message : "Blender MCP 실행에 실패했습니다.")
       setNotice(error instanceof Error ? error.message : "Blender MCP 실행에 실패했습니다.")
     }
   }
@@ -243,7 +290,8 @@ export function App(): ReactElement {
           ) : null}
           {status === "planning" ? <ThinkingCard /> : null}
 
-          {plan ? <PlanCard plan={plan} /> : null}
+          {plan ? <PlanCard plan={plan} tags={planTags} onTagsChange={setPlanTags} /> : null}
+          {streamEvents.length > 0 ? <ProgressStream events={streamEvents} /> : null}
           {notice ? <p className="notice-copy" role="status">{notice}</p> : null}
         </section>
 
@@ -277,8 +325,8 @@ export function App(): ReactElement {
               <input type="file" accept="image/*" aria-label="이미지 첨부" onChange={onImageChange} />
             </label>
             <div className="run-actions">
-              <button type="submit" className="primary-action" disabled={status === "planning" || !prompt.trim()}>
-                {status === "planning" ? "계획 생성 중" : "작업 계획 생성"}
+              <button type="submit" className="primary-action" disabled={status === "planning" || status === "executing" || !prompt.trim()}>
+                {status === "planning" ? "계획 생성 중" : canRegenerate ? "수정 계획 재생성" : "작업 계획 생성"}
               </button>
               <button type="button" className="approve-action" disabled={!plan || status === "executing"} onClick={() => void executePlan()}>
                 {status === "executing" ? "Blender 실행 중" : "Blender 실행"}
@@ -319,20 +367,112 @@ function ConnectionLed(props: { readonly label: string; readonly status: LedStat
   )
 }
 
-function PlanCard(props: { readonly plan: ModelingPlan }): ReactElement {
+function PlanCard(props: {
+  readonly plan: ModelingPlan
+  readonly tags: readonly string[]
+  readonly onTagsChange: (tags: readonly string[]) => void
+}): ReactElement {
+  const markdown = props.plan.markdown ?? fallbackMarkdown(props.plan)
+  function updateTag(index: number, value: string): void {
+    props.onTagsChange(props.tags.map((tag, tagIndex) => (tagIndex === index ? value : tag)).filter((tag) => tag.trim().length > 0))
+  }
+
   return (
     <article className="plan-card compact-plan" aria-label="생성된 Blender 작업 계획">
       <p className="eyebrow">AI PLAN SEALED</p>
       <h2>{props.plan.title}</h2>
       <p>{props.plan.summary}</p>
-      <div className="plan-seal">
-        <span>형태 분석</span>
-        <span>재질 추론</span>
-        <span>MCP 실행 패키지</span>
+      <div className="plan-seal editable-seal" aria-label="계획 배지 직접 수정">
+        {props.tags.map((tag, index) => (
+          <label key={`${tag}-${index}`}>
+            <span>배지 {index + 1}</span>
+            <input aria-label={`계획 배지 ${index + 1}`} value={tag} onChange={(event) => updateTag(index, event.currentTarget.value)} />
+          </label>
+        ))}
+        <button type="button" onClick={() => props.onTagsChange([...props.tags, "새 배지"])}>+ 배지</button>
       </div>
+      <MarkdownView markdown={markdown} />
       <p className="safety-copy">{props.plan.safety}</p>
     </article>
   )
+}
+
+function ProgressStream(props: { readonly events: readonly StreamEvent[] }): ReactElement {
+  return (
+    <aside className="progress-stream" aria-label="플래너 진행 과정 스트림">
+      <p className="eyebrow">LIVE PLANNER STREAM</p>
+      <ol>
+        {props.events.map((event) => (
+          <li key={event.id} data-phase={event.phase}>
+            <span>{event.phase}</span>
+            <strong>{event.title}</strong>
+            <p>{event.detail}</p>
+          </li>
+        ))}
+      </ol>
+    </aside>
+  )
+}
+
+function MarkdownView(props: { readonly markdown: string }): ReactElement {
+  return <section className="markdown-plan" aria-label="Markdown 작업 계획">{renderMarkdownBlocks(props.markdown)}</section>
+}
+
+function renderMarkdownBlocks(markdown: string): ReactElement[] {
+  const lines = markdown.split(/\r?\n/)
+  const blocks: ReactElement[] = []
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]?.trimEnd() ?? ""
+    if (!line.trim()) {
+      continue
+    }
+    if (line.startsWith("### ")) {
+      blocks.push(<h4 key={index}>{line.slice(4)}</h4>)
+      continue
+    }
+    if (line.startsWith("## ")) {
+      blocks.push(<h3 key={index}>{line.slice(3)}</h3>)
+      continue
+    }
+    if (line.startsWith("# ")) {
+      blocks.push(<h2 key={index}>{line.slice(2)}</h2>)
+      continue
+    }
+    if (line.startsWith("> ")) {
+      blocks.push(<blockquote key={index}>{line.slice(2)}</blockquote>)
+      continue
+    }
+    if (/^\d+\.\s+/.test(line)) {
+      blocks.push(<p className="markdown-step" key={index}>{line}</p>)
+      continue
+    }
+    if (line.startsWith("- ")) {
+      blocks.push(<p className="markdown-bullet" key={index}>{line.slice(2)}</p>)
+      continue
+    }
+    if (line.includes("|")) {
+      blocks.push(<pre className="markdown-table" key={index}>{line}</pre>)
+      continue
+    }
+    blocks.push(<p key={index}>{line}</p>)
+  }
+  return blocks
+}
+
+function fallbackMarkdown(plan: ModelingPlan): string {
+  return [
+    `# ${plan.title}`,
+    "",
+    `> ${plan.summary}`,
+    "",
+    "## 실행 단계",
+    "",
+    ...plan.steps.map((step, index) => `${index + 1}. ${step}`),
+    "",
+    "## 안전 조건",
+    "",
+    `- ${plan.safety}`,
+  ].join("\n")
 }
 
 function ThinkingCard(): ReactElement {

@@ -25,7 +25,9 @@ test('minimal Blender AI flow plans from prompt and image then executes local co
           summary: '이미지와 프롬프트를 바탕으로 의자 실루엣을 구성합니다.',
           analysis: ['이미지 실루엣 분석', '재질 후보 추론'],
           steps: ['좌석 큐브 생성', '다리 4개 배치', '등받이 곡선 추가'],
-          safety: '승인 후 로컬 커넥터 실행'
+          safety: '승인 후 로컬 커넥터 실행',
+          markdown: '# 브라우저 의자 모델링 플랜\n\n## 실행 단계\n\n1. 좌석 큐브 생성',
+          tags: ['실루엣', '목재', '의자']
         }
       })
     });
@@ -52,7 +54,7 @@ test('minimal Blender AI flow plans from prompt and image then executes local co
   await expect(page.getByText(/chair.png/)).toBeVisible();
 
   await page.getByRole('button', { name: /작업 계획 생성/i }).click();
-  await expect(page.getByText(/브라우저 의자 모델링 플랜/i)).toBeVisible();
+  await expect(page.getByRole('heading', { name: /브라우저 의자 모델링 플랜/i }).first()).toBeVisible();
   await expect(page.getByRole('button', { name: /Blender 실행/i })).toBeEnabled();
 
   await page.getByRole('button', { name: /Blender 실행/i }).click();

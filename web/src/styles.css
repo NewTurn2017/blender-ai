@@ -254,7 +254,8 @@ h1 {
 .attachment-chip,
 .notice-copy,
 .plan-card,
-.thinking-card {
+.thinking-card,
+.progress-stream {
   animation: rise-in 220ms ease-out both;
 }
 
@@ -325,7 +326,8 @@ h1 {
 
 .composer-card,
 .plan-card,
-.thinking-card {
+.thinking-card,
+.progress-stream {
   border: 1px solid rgba(152, 224, 255, 0.24);
   background: linear-gradient(180deg, rgba(7, 17, 32, 0.82), rgba(4, 9, 18, 0.88));
   box-shadow: inset 0 0 52px rgba(64, 186, 255, 0.06), 0 18px 60px rgba(0, 0, 0, 0.38);
@@ -531,6 +533,161 @@ h1 {
 .compact-plan {
   display: grid;
   gap: 12px;
+}
+
+.editable-seal label {
+  display: grid;
+  gap: 4px;
+}
+
+.editable-seal label > span {
+  color: #8fa9ba;
+  font-size: 0.62rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.editable-seal input {
+  width: 150px;
+  border: 1px solid rgba(152, 224, 255, 0.26);
+  border-radius: 999px;
+  padding: 8px 10px;
+  color: #f4feff;
+  background: rgba(216, 246, 255, 0.08);
+  outline: none;
+}
+
+.editable-seal input:focus {
+  border-color: rgba(88, 232, 255, 0.72);
+  box-shadow: 0 0 0 3px rgba(88, 232, 255, 0.12);
+}
+
+.editable-seal button {
+  align-self: end;
+  min-height: 36px;
+  border-radius: 999px;
+  padding: 0 12px;
+  color: #04101a;
+  background: linear-gradient(135deg, #ff8a2a, #58e8ff);
+  cursor: pointer;
+  font-weight: 950;
+}
+
+.markdown-plan {
+  display: grid;
+  gap: 10px;
+  border: 1px solid rgba(152, 224, 255, 0.16);
+  border-radius: 20px;
+  padding: clamp(14px, 2vw, 20px);
+  background: rgba(2, 8, 18, 0.42);
+}
+
+.markdown-plan h2,
+.markdown-plan h3,
+.markdown-plan h4,
+.markdown-plan p,
+.markdown-plan blockquote {
+  margin: 0;
+}
+
+.markdown-plan h2 {
+  color: #f4feff;
+  font-size: clamp(1.4rem, 3vw, 2rem);
+  letter-spacing: -0.05em;
+}
+
+.markdown-plan h3 {
+  margin-top: 10px;
+  color: #ffb06f;
+  font-size: 1rem;
+  letter-spacing: -0.02em;
+}
+
+.markdown-plan h4 {
+  color: #dff9ff;
+}
+
+.markdown-plan blockquote {
+  border-left: 3px solid #58e8ff;
+  padding: 10px 12px;
+  border-radius: 12px;
+  color: #dff9ff;
+  background: rgba(88, 232, 255, 0.08);
+}
+
+.markdown-bullet,
+.markdown-step {
+  position: relative;
+  padding-left: 18px;
+  color: #b6d2df;
+}
+
+.markdown-bullet::before,
+.markdown-step::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.72em;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #58e8ff;
+  box-shadow: 0 0 12px rgba(88, 232, 255, 0.62);
+}
+
+.markdown-table {
+  margin: 0;
+  overflow-x: auto;
+  border-radius: 14px;
+  padding: 10px;
+  color: #dff9ff;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.progress-stream {
+  border-radius: 22px;
+  padding: 18px;
+}
+
+.progress-stream ol {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.progress-stream li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  align-items: center;
+  border: 1px solid rgba(152, 224, 255, 0.14);
+  border-radius: 16px;
+  padding: 10px 12px;
+  background: rgba(216, 246, 255, 0.06);
+}
+
+.progress-stream li > span {
+  grid-row: span 2;
+  border-radius: 999px;
+  padding: 5px 8px;
+  color: #04101a;
+  background: #58e8ff;
+  font-size: 0.66rem;
+  font-weight: 1000;
+  text-transform: uppercase;
+}
+
+.progress-stream strong {
+  color: #f4feff;
+}
+
+.progress-stream p {
+  margin: 0;
+  color: #9fb9c7;
+  line-height: 1.45;
 }
 
 .eyebrow {

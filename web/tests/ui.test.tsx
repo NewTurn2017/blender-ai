@@ -58,7 +58,9 @@ describe('Minimal Blender AI workflow UI', () => {
             summary: '이미지를 바탕으로 의자 실루엣을 구성합니다.',
             analysis: ['이미지 실루엣 분석', '재질 후보 추론'],
             steps: ['좌석 큐브 생성', '다리 4개 배치', '등받이 곡선 추가'],
-            safety: '실행 전 승인 필요'
+            safety: '실행 전 승인 필요',
+            markdown: '# 레퍼런스 의자 모델링 플랜\n\n> 이미지를 바탕으로 의자 실루엣을 구성합니다.\n\n## 실행 단계\n\n1. 좌석 큐브 생성\n2. 다리 4개 배치',
+            tags: ['실루엣', '목재', '의자'],
           }
         }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
@@ -82,11 +84,18 @@ describe('Minimal Blender AI workflow UI', () => {
     expect(screen.getByText(/chair.png/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /작업 계획 생성/i }));
-    expect(await screen.findByText(/레퍼런스 의자 모델링 플랜/i)).toBeInTheDocument();
+    expect((await screen.findAllByRole('heading', { name: /레퍼런스 의자 모델링 플랜/i })).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /Blender 실행/i })).toBeEnabled();
+    expect(screen.getByLabelText('계획 배지 1')).toHaveValue('실루엣');
+    fireEvent.change(screen.getByLabelText('계획 배지 1'), { target: { value: '곡선 실루엣' } });
+    expect(screen.getByLabelText('계획 배지 1')).toHaveValue('곡선 실루엣');
+
+    fireEvent.change(screen.getByLabelText(/모델링 요청/i), { target: { value: '등받이를 더 둥글게 수정해줘' } });
+    expect(screen.getByRole('button', { name: /수정 계획 재생성/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/플래너 진행 과정 스트림/i)).toHaveTextContent(/Markdown 계획 생성 완료/i);
 
     fireEvent.click(screen.getByRole('button', { name: /Blender 실행/i }));
-    expect(await screen.findByText(/Blender MCP 실행 완료/i)).toBeInTheDocument();
+    expect((await screen.findAllByText(/Blender MCP 실행 완료/i)).length).toBeGreaterThan(0);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/local-connector/execute', expect.objectContaining({ method: 'POST' })));
   });
 });

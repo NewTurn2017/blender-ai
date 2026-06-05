@@ -36,7 +36,9 @@ function openAiPlanFetch(plan: {
             summary: plan.summary ?? '전문 Blender 시스템 프롬프트로 형태와 재질을 추론했습니다.',
             analysis: plan.analysis ?? ['이미지 레퍼런스 실루엣 분석', '곡면 좌석 재질 추론'],
             steps: plan.steps ?? ['Scene Setup', 'Reference Breakdown', 'Blockout', 'Material & Lighting'],
-            safety: plan.safety ?? '승인 후 로컬 커넥터 실행'
+            safety: plan.safety ?? '승인 후 로컬 커넥터 실행',
+            markdown: '# AI 미래형 의자 모델링 플랜\n\n## 실행 단계\n\n1. Scene Setup',
+            tags: ['실루엣', '재질', 'MCP']
           })
         }
       }]
@@ -174,6 +176,8 @@ describe('local Blender connector workflow API', () => {
     expect(body.plan.executionPrompt).toContain(BLENDER_MODELING_SYSTEM_PROMPT);
     expect(body.plan.executionPrompt).toContain('USER_REQUEST: 대충 미래형 의자 만들어줘');
     expect(body.plan.executionPrompt).toContain('브라우저가 전달한 이미지 데이터 포함');
+    expect(body.plan.markdown).toMatch(/^#/);
+    expect(body.plan.tags).toContain('실루엣');
   });
 
   it('tries the requested premium model before configured fallbacks', async () => {

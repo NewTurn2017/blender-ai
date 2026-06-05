@@ -42,11 +42,14 @@ type ModelingPlan = {
   readonly steps: readonly string[]
   readonly safety: string
   readonly executionPrompt: string
+  readonly markdown: string
+  readonly tags: readonly string[]
 }
 
 type ModelingPlanRequest = {
   readonly prompt?: unknown
   readonly image?: unknown
+  readonly previousPlan?: unknown
 }
 
 type LocalConnectorExecuteRequest = {
@@ -97,6 +100,8 @@ type AiPlanPayload = {
   readonly analysis?: unknown
   readonly steps?: unknown
   readonly safety?: unknown
+  readonly markdown?: unknown
+  readonly tags?: unknown
 }
 
 type OpenAiCodePayload = {
@@ -155,7 +160,7 @@ export function createServer(deps: ServerDeps = {}): Hono {
     }
 
     try {
-      const plan = await buildModelingPlan(prompt, normalizeImage(body?.image), env, fetchImpl)
+      const plan = await buildModelingPlan(prompt, normalizeImage(body?.image), normalizePreviousPlan(body?.previousPlan), env, fetchImpl)
       generatedPlans.set(plan.id, plan)
       return context.json({ plan })
     } catch (error) {
@@ -246,15 +251,75 @@ function normalizeImage(image: unknown): AttachedImageInput | null {
   return Object.keys(normalized).length > 0 ? normalized : null
 }
 
+function normalizePreviousPlan(plan: unknown): ModelingPlan | null {
+  if (!plan || typeof plan !== "object") {
+    return null
+  }
+  const raw = plan as Record<string, unknown>
+  const title = getString(raw["title"], "")
+  const summary = getString(raw["summary"], "")
+  const steps = getStringList(raw["steps"], [])
+  const safety = getString(raw["safety"], "")
+  if (!title || !summary || steps.length === 0 || !safety) {
+    return null
+  }
+  const analysis = getStringList(raw["analysis"], [])
+  const tags = getStringList(raw["tags"], ["형태 분석", "재질 추론", "MCP 실행 패키지"])
+  const markdown = getString(raw["markdown"], buildPlanMarkdown({ title, summary, analysis, steps, safety, tags }))
+  return {
+    id: getString(raw["id"], "previous"),
+    title,
+    summary,
+    analysis,
+    steps,
+    safety,
+    executionPrompt: getString(raw["executionPrompt"], buildExecutionPrompt(summary, "이전 계획", analysis, steps)),
+    markdown,
+    tags,
+  }
+}
+
+function buildPlanMarkdown(plan: {
+  readonly title: string
+  readonly summary: string
+  readonly analysis: readonly string[]
+  readonly steps: readonly string[]
+  readonly safety: string
+  readonly tags: readonly string[]
+}): string {
+  return [
+    `# ${plan.title}`,
+    "",
+    `> ${plan.summary}`,
+    "",
+    "## 핵심 배지",
+    "",
+    plan.tags.map((tag) => `\`${tag}\``).join(" · "),
+    "",
+    "## 분석 요약",
+    "",
+    ...plan.analysis.map((item) => `- ${item}`),
+    "",
+    "## 실행 단계",
+    "",
+    ...plan.steps.map((step, index) => `${index + 1}. ${step}`),
+    "",
+    "## 안전 조건",
+    "",
+    `- ${plan.safety}`,
+  ].join("\n")
+}
+
 async function buildModelingPlan(
   prompt: string,
   image: AttachedImageInput | null,
+  previousPlan: ModelingPlan | null,
   env: ServerEnv,
   fetchImpl: FetchLike,
 ): Promise<ModelingPlan> {
   const normalizedPrompt = prompt.replace(/\s+/g, " ").trim()
   const imageReference = image ? describeImageReference(image) : "첨부 이미지 없음"
-  const aiPayload = await requestAiModelingPlan(normalizedPrompt, image, env, fetchImpl)
+  const aiPayload = await requestAiModelingPlan(normalizedPrompt, image, previousPlan, env, fetchImpl)
   const titleSeed = getString(aiPayload.title, normalizedPrompt.slice(0, 28))
   const analysis = getStringList(aiPayload.analysis, [
     image
@@ -279,6 +344,8 @@ async function buildModelingPlan(
     aiPayload.safety,
     "사용자 승인 후에만 로컬 Blender/MCP 커넥터로 전달되며, 임의 코드나 자동 실행은 허용하지 않습니다.",
   )
+  const tags = getStringList(aiPayload.tags, ["형태 분석", "재질 추론", "MCP 실행 패키지"]).slice(0, 6)
+  const markdown = getString(aiPayload.markdown, buildPlanMarkdown({ title: titleSeed, summary, analysis, steps, safety, tags }))
 
   return {
     id: `plan_${hashText(`${normalizedPrompt}:${image?.name ?? "no-image"}:${image?.size ?? 0}:${JSON.stringify(aiPayload)}`)}`,
@@ -288,12 +355,15 @@ async function buildModelingPlan(
     steps,
     safety,
     executionPrompt: buildExecutionPrompt(normalizedPrompt, imageReference, analysis, steps),
+    markdown,
+    tags,
   }
 }
 
 async function requestAiModelingPlan(
   prompt: string,
   image: AttachedImageInput | null,
+  previousPlan: ModelingPlan | null,
   env: ServerEnv,
   fetchImpl: FetchLike,
 ): Promise<AiPlanPayload> {
@@ -304,9 +374,12 @@ async function requestAiModelingPlan(
         `사용자 요청: ${prompt}`,
         `이미지 메타데이터: ${image ? describeImageReference(image) : "없음"}`,
         "응답은 JSON object 하나만 반환하세요.",
-        "스키마: {\"title\":\"string\",\"summary\":\"string\",\"analysis\":[\"string\"],\"steps\":[\"string\"],\"safety\":\"string\"}",
+        "스키마: {\"title\":\"string\",\"summary\":\"string\",\"analysis\":[\"string\"],\"steps\":[\"string\"],\"safety\":\"string\",\"markdown\":\"string\",\"tags\":[\"string\"]}",
         "analysis는 화면에 전부 노출되지 않는 내부 판단 근거입니다.",
         "steps는 Blender MCP/Python 실행기로 바로 변환 가능한 구체적인 작업 순서여야 합니다.",
+        "markdown은 사용자가 읽는 최종 계획서입니다. heading, bullet, table을 포함한 아름다운 Markdown으로 작성하세요.",
+        "tags는 상단 배지에 표시될 3~6개의 짧은 한국어 키워드입니다.",
+        previousPlan ? `이전 계획 Markdown:\n${previousPlan.markdown}` : "이전 계획 없음",
       ].join("\n"),
     },
   ]
