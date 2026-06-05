@@ -7,6 +7,8 @@ import { Hono } from "hono"
 
 export type ServerEnv = {
   readonly BLENDER_MCP_SERVER_URL?: string | undefined
+  readonly OPENAI_API_KEY?: string | undefined
+  readonly OPENAI_MODEL?: string | undefined
 }
 
 type FetchLike = (url: string, init: RequestInit) => Promise<Response>
@@ -63,6 +65,25 @@ type LocalBlenderMcpConfig = {
   readonly path: string
 }
 
+type OpenAiChatCompletion = {
+  readonly choices?: readonly {
+    readonly message?: {
+      readonly content?: string | null
+    }
+  }[]
+  readonly error?: {
+    readonly message?: string
+  }
+}
+
+type AiPlanPayload = {
+  readonly title?: unknown
+  readonly summary?: unknown
+  readonly analysis?: unknown
+  readonly steps?: unknown
+  readonly safety?: unknown
+}
+
 export const BLENDER_MODELING_SYSTEM_PROMPT = [
   "You are Blender AI, a senior Blender technical director and Python automation specialist.",
   "Convert vague user requests into executable Blender modeling plans without asking follow-up questions unless safety would be compromised.",
@@ -70,6 +91,8 @@ export const BLENDER_MODELING_SYSTEM_PROMPT = [
   "Prefer clean parametric primitives, bevels, curves, modifiers, named collections, physically plausible materials, and non-destructive organization.",
   "Every plan must be concrete enough for a Blender MCP connector to generate Python actions immediately.",
 ].join("\n")
+
+const OPENAI_CHAT_COMPLETIONS_URL = "https://api.openai.com/v1/chat/completions"
 
 export function createServer(deps: ServerDeps = {}): Hono {
   const app = new Hono()
@@ -94,10 +117,23 @@ export function createServer(deps: ServerDeps = {}): Hono {
     if (!prompt) {
       return context.json<ErrorPayload>({ error: "모델링 요청을 입력해야 작업 계획을 만들 수 있습니다." }, 400)
     }
+    if (!env.OPENAI_API_KEY) {
+      return context.json<ErrorPayload>(
+        { error: "OPENAI_API_KEY가 설정되어야 AI가 Blender 작업 계획을 생성할 수 있습니다." },
+        503,
+      )
+    }
 
-    const plan = buildModelingPlan(prompt, normalizeImage(body?.image))
-    generatedPlans.set(plan.id, plan)
-    return context.json({ plan })
+    try {
+      const plan = await buildModelingPlan(prompt, normalizeImage(body?.image), env, fetchImpl)
+      generatedPlans.set(plan.id, plan)
+      return context.json({ plan })
+    } catch (error) {
+      return context.json<ErrorPayload>(
+        { error: error instanceof Error ? error.message : "AI 작업 계획 생성에 실패했습니다." },
+        502,
+      )
+    }
   })
 
   app.post("/api/local-connector/execute", async (context) => {
@@ -171,35 +207,127 @@ function normalizeImage(image: unknown): AttachedImageInput | null {
   return Object.keys(normalized).length > 0 ? normalized : null
 }
 
-function buildModelingPlan(prompt: string, image: AttachedImageInput | null): ModelingPlan {
+async function buildModelingPlan(
+  prompt: string,
+  image: AttachedImageInput | null,
+  env: ServerEnv,
+  fetchImpl: FetchLike,
+): Promise<ModelingPlan> {
   const normalizedPrompt = prompt.replace(/\s+/g, " ").trim()
-  const titleSeed = normalizedPrompt.slice(0, 28)
   const imageReference = image ? describeImageReference(image) : "첨부 이미지 없음"
-  const analysis = [
+  const aiPayload = await requestAiModelingPlan(normalizedPrompt, image, env, fetchImpl)
+  const titleSeed = getString(aiPayload.title, normalizedPrompt.slice(0, 28))
+  const analysis = getStringList(aiPayload.analysis, [
     image
       ? `이미지 레퍼런스(${imageReference})에서 실루엣, 덩어리 비율, 반복 패턴, 재질 후보를 우선 추출합니다.`
       : "텍스트 요청에서 핵심 오브젝트, 스타일, 스케일, 사용 장면을 추론합니다.",
     "Blender 씬 단위, 기준 원점, 컬렉션 이름, 카메라 검토 각도를 먼저 고정합니다.",
     "메시/커브/베벨/서브디비전/불리언 중 가장 적은 조작으로 형태를 재현하는 제작 순서를 선택합니다.",
-  ]
-  const steps = [
+  ])
+  const steps = getStringList(aiPayload.steps, [
     "Scene Setup: 단위, 기준 원점, 컬렉션, 카메라, 기본 조명을 정리하고 기존 선택 오브젝트를 보존합니다.",
     `Reference Breakdown: ${image ? "첨부 이미지 기반" : "요청 문장 기반"} 실루엣·비율·주요 곡면·하드서피스 경계를 모델링 체크리스트로 변환합니다.`,
     "Blockout: 큰 덩어리를 큐브/UV sphere/cylinder/curve primitive로 배치하고 실제 비례가 보이도록 스케일을 고정합니다.",
     "Detail Modeling: bevel, shade smooth, solidify, array, mirror, curve bevel_depth 등 Blender 표준 modifier로 디테일을 쌓습니다.",
     "Material & Lighting: 이미지/요청에서 추론한 재질 색, roughness, metallic, transmission 값을 적용하고 검토용 3점 조명을 배치합니다.",
     "Execution: Blender MCP 커넥터가 위 계획을 Python 액션으로 실행하고 생성 오브젝트와 로그를 반환합니다.",
-  ]
+  ])
+  const summary = getString(
+    aiPayload.summary,
+    `${image ? "이미지 분석 단계와 " : ""}전문 Blender 시스템 프롬프트를 적용해 바로 실행 가능한 모델링 계획으로 정리했습니다.`,
+  )
+  const safety = getString(
+    aiPayload.safety,
+    "사용자 승인 후에만 로컬 Blender/MCP 커넥터로 전달되며, 임의 코드나 자동 실행은 허용하지 않습니다.",
+  )
 
   return {
-    id: `plan_${hashText(`${normalizedPrompt}:${image?.name ?? "no-image"}:${image?.size ?? 0}`)}`,
-    title: `${titleSeed}${titleSeed.endsWith("모델링") ? "" : " 모델링"} 플랜`,
-    summary: `${image ? "이미지 분석 단계와 " : ""}전문 Blender 시스템 프롬프트를 적용해 바로 실행 가능한 모델링 계획으로 정리했습니다.`,
+    id: `plan_${hashText(`${normalizedPrompt}:${image?.name ?? "no-image"}:${image?.size ?? 0}:${JSON.stringify(aiPayload)}`)}`,
+    title: titleSeed.endsWith("플랜") ? titleSeed : `${titleSeed} 플랜`,
+    summary,
     analysis,
     steps,
-    safety: "사용자 승인 후에만 로컬 Blender/MCP 커넥터로 전달되며, 임의 코드나 자동 실행은 허용하지 않습니다.",
+    safety,
     executionPrompt: buildExecutionPrompt(normalizedPrompt, imageReference, analysis, steps),
   }
+}
+
+async function requestAiModelingPlan(
+  prompt: string,
+  image: AttachedImageInput | null,
+  env: ServerEnv,
+  fetchImpl: FetchLike,
+): Promise<AiPlanPayload> {
+  const content: unknown[] = [
+    {
+      type: "text",
+      text: [
+        `사용자 요청: ${prompt}`,
+        `이미지 메타데이터: ${image ? describeImageReference(image) : "없음"}`,
+        "응답은 JSON object 하나만 반환하세요.",
+        "스키마: {\"title\":\"string\",\"summary\":\"string\",\"analysis\":[\"string\"],\"steps\":[\"string\"],\"safety\":\"string\"}",
+        "analysis는 화면에 전부 노출되지 않는 내부 판단 근거입니다.",
+        "steps는 Blender MCP/Python 실행기로 바로 변환 가능한 구체적인 작업 순서여야 합니다.",
+      ].join("\n"),
+    },
+  ]
+  if (image?.dataUrl) {
+    content.push({ type: "image_url", image_url: { url: image.dataUrl } })
+  }
+
+  const response = await fetchImpl(OPENAI_CHAT_COMPLETIONS_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: env.OPENAI_MODEL ?? "gpt-4.1-mini",
+      temperature: 0.25,
+      response_format: { type: "json_object" },
+      messages: [
+        {
+          role: "system",
+          content: [
+            BLENDER_MODELING_SYSTEM_PROMPT,
+            "You are planning for real Blender execution through MCP, not writing a generic art prompt.",
+            "Return concise Korean JSON. Do not include markdown fences.",
+          ].join("\n"),
+        },
+        {
+          role: "user",
+          content,
+        },
+      ],
+    }),
+  })
+
+  const body = (await response.json()) as OpenAiChatCompletion
+  if (!response.ok) {
+    throw new Error(body.error?.message ?? `OpenAI planning request failed with HTTP ${response.status}`)
+  }
+  const contentText = body.choices?.[0]?.message?.content
+  if (!contentText) {
+    throw new Error("OpenAI planning response did not include content.")
+  }
+  return parseAiPlanPayload(contentText)
+}
+
+function parseAiPlanPayload(content: string): AiPlanPayload {
+  const parsed = JSON.parse(content) as unknown
+  return typeof parsed === "object" && parsed !== null ? (parsed as AiPlanPayload) : {}
+}
+
+function getString(value: unknown, fallback: string): string {
+  return typeof value === "string" && value.trim() ? value.trim() : fallback
+}
+
+function getStringList(value: unknown, fallback: readonly string[]): readonly string[] {
+  if (!Array.isArray(value)) {
+    return fallback
+  }
+  const strings = value.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+  return strings.length > 0 ? strings : fallback
 }
 
 function describeImageReference(image: AttachedImageInput): string {
@@ -410,5 +538,7 @@ function defaultMcpConfigPaths(): readonly string[] {
 function processEnvToServerEnv(): ServerEnv {
   return {
     ...(process.env["BLENDER_MCP_SERVER_URL"] ? { BLENDER_MCP_SERVER_URL: process.env["BLENDER_MCP_SERVER_URL"] } : {}),
+    ...(process.env["OPENAI_API_KEY"] ? { OPENAI_API_KEY: process.env["OPENAI_API_KEY"] } : {}),
+    ...(process.env["OPENAI_MODEL"] ? { OPENAI_MODEL: process.env["OPENAI_MODEL"] } : {}),
   }
 }

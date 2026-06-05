@@ -241,6 +241,7 @@ export function App(): ReactElement {
               </button>
             </article>
           ) : null}
+          {status === "planning" ? <ThinkingCard /> : null}
 
           {plan ? <PlanCard plan={plan} /> : null}
           {notice ? <p className="notice-copy" role="status">{notice}</p> : null}
@@ -319,25 +320,39 @@ function ConnectionLed(props: { readonly label: string; readonly status: LedStat
 }
 
 function PlanCard(props: { readonly plan: ModelingPlan }): ReactElement {
-  const analysis = props.plan.analysis ?? []
   return (
-    <article className="plan-card" aria-label="생성된 Blender 작업 계획">
-      <p className="eyebrow">READY TO RUN</p>
+    <article className="plan-card compact-plan" aria-label="생성된 Blender 작업 계획">
+      <p className="eyebrow">AI PLAN SEALED</p>
       <h2>{props.plan.title}</h2>
       <p>{props.plan.summary}</p>
-      {analysis.length > 0 ? (
-        <ul className="analysis-list">
-          {analysis.map((item) => (
-            <li key={item}>{item}</li>
-          ))}
-        </ul>
-      ) : null}
-      <ol>
-        {props.plan.steps.map((step) => (
-          <li key={step}>{step}</li>
-        ))}
-      </ol>
+      <div className="plan-seal">
+        <span>형태 분석</span>
+        <span>재질 추론</span>
+        <span>MCP 실행 패키지</span>
+      </div>
       <p className="safety-copy">{props.plan.safety}</p>
+    </article>
+  )
+}
+
+function ThinkingCard(): ReactElement {
+  return (
+    <article className="thinking-card" aria-label="AI가 Blender 작업 계획을 생성하는 중">
+      <div className="thinking-orb" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </div>
+      <div>
+        <p className="eyebrow">AI PLANNING</p>
+        <h2>Blender 장면을 상상하는 중</h2>
+        <p>이미지 실루엣, 메시 구조, 재질과 조명, MCP 실행 순서를 조용히 맞추고 있습니다.</p>
+      </div>
+      <ul className="thinking-steps" aria-hidden="true">
+        <li>visual inference</li>
+        <li>mesh strategy</li>
+        <li>execution graph</li>
+      </ul>
     </article>
   )
 }

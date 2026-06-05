@@ -34,6 +34,18 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 
 bootstrap은 Git/Bun/uv/Node/Blender를 설치 또는 확인하고 `web` 의존성을 설치합니다.
 
+## AI 계획 생성 설정
+
+웹 UI의 `작업 계획 생성`은 OpenAI API를 실제 호출합니다. 실행 전에 키를 설정하세요.
+
+```bash
+export OPENAI_API_KEY=sk_...          # macOS
+# PowerShell: $env:OPENAI_API_KEY='sk_...'
+
+# 선택: 모델 override
+export OPENAI_MODEL=gpt-4.1-mini
+```
+
 ## MCP 설정
 
 GitHub MCP까지 포함한 클라이언트 설정 파일을 생성합니다.

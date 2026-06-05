@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 
-const DEFAULT_ENV_FILES = [".env", ".env.local"] as const
+const DEFAULT_ENV_FILES = ["../.env", "../.env.local", ".env", ".env.local"] as const
 
 export function loadEnvFiles(cwd = process.cwd(), files: readonly string[] = DEFAULT_ENV_FILES): Record<string, string> {
   const env: Record<string, string> = {}

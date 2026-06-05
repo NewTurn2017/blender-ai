@@ -11,6 +11,15 @@
 
 `/api/mcp/status`는 로컬 API 서버와 `BLENDER_MCP_SERVER_URL` 연결 상태를 LED UI에 표시합니다.
 
+## AI 계획 생성
+
+`작업 계획 생성`은 서버의 `OPENAI_API_KEY`로 OpenAI API를 호출해 이미지와 요청을 분석합니다.
+
+```bash
+export OPENAI_API_KEY=sk_...
+export OPENAI_MODEL=gpt-4.1-mini # optional
+```
+
 ## 실행
 
 ```bash

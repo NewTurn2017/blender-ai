@@ -5,6 +5,32 @@ async function request(server: ReturnType<typeof createServer>, path: string, in
   return server.fetch(new Request(`http://127.0.0.1${path}`, init));
 }
 
+function openAiPlanFetch(plan: {
+  readonly title?: string
+  readonly summary?: string
+  readonly analysis?: readonly string[]
+  readonly steps?: readonly string[]
+  readonly safety?: string
+} = {}) {
+  return vi.fn(async (_url: string, init: RequestInit) => {
+    expect(init.method).toBe('POST');
+    expect(String((init.headers as Record<string, string>)['Authorization'])).toMatch(/^Bearer sk-test/);
+    return new Response(JSON.stringify({
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            title: plan.title ?? 'AI 미래형 의자 모델링 플랜',
+            summary: plan.summary ?? '전문 Blender 시스템 프롬프트로 형태와 재질을 추론했습니다.',
+            analysis: plan.analysis ?? ['이미지 레퍼런스 실루엣 분석', '곡면 좌석 재질 추론'],
+            steps: plan.steps ?? ['Scene Setup', 'Reference Breakdown', 'Blockout', 'Material & Lighting'],
+            safety: plan.safety ?? '승인 후 로컬 커넥터 실행'
+          })
+        }
+      }]
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  });
+}
+
 describe('Blender AI local API server', () => {
   it('reports local API and MCP LED status', async () => {
     const upstream = vi.fn(async (_url: string, init: RequestInit) => {
@@ -111,7 +137,7 @@ describe('local Blender connector workflow API', () => {
   });
 
   it('generates an expert Blender system-prompt plan with image analysis fields', async () => {
-    const server = createServer({ env: {}, fetchImpl: vi.fn() });
+    const server = createServer({ env: { OPENAI_API_KEY: 'sk-test' }, fetchImpl: openAiPlanFetch() });
 
     const response = await request(server, '/api/modeling-plan', {
       method: 'POST',
@@ -138,7 +164,7 @@ describe('local Blender connector workflow API', () => {
   });
 
   it('rejects tampered steps for a generated plan', async () => {
-    const server = createServer({ env: {}, fetchImpl: vi.fn() });
+    const server = createServer({ env: { OPENAI_API_KEY: 'sk-test' }, fetchImpl: openAiPlanFetch() });
     const planResponse = await request(server, '/api/modeling-plan', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -158,7 +184,7 @@ describe('local Blender connector workflow API', () => {
   });
 
   it('executes only a valid generated and approved plan once', async () => {
-    const server = createServer({ env: {}, fetchImpl: vi.fn() });
+    const server = createServer({ env: { OPENAI_API_KEY: 'sk-test' }, fetchImpl: openAiPlanFetch() });
     const planResponse = await request(server, '/api/modeling-plan', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
