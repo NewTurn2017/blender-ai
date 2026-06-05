@@ -69,7 +69,7 @@ bun run mcp:connect http://127.0.0.1:3333/mcp
 
 ### `POST /api/local-connector/execute`
 
-승인된 계획만 로컬 Blender 커넥터 실행으로 처리합니다. 서버는 `/api/modeling-plan`이 발급한 plan id와 원본 steps를 기억하고, 임의 `approved:true` 또는 변조된 steps를 거부합니다. 잘못된 payload, 미승인 payload, 알 수 없는 plan id는 400 JSON 오류를 반환합니다.
+승인된 계획만 Blender MCP add-on socket으로 실행합니다. 서버는 `/api/modeling-plan`이 발급한 plan id와 원본 steps를 기억하고, 임의 `approved:true` 또는 변조된 steps를 거부합니다. 잘못된 payload, 미승인 payload, 알 수 없는 plan id는 400 JSON 오류를 반환합니다.
 
 ```bash
 # 1) 먼저 /api/modeling-plan 응답의 plan.id / plan.steps를 받습니다.
@@ -79,7 +79,7 @@ curl -s -X POST http://127.0.0.1:8787/api/local-connector/execute \
   -d '{"approved":true,"planId":"<generated-plan-id>","steps":["<generated-step>"]}'
 ```
 
-현재 구현은 테스트 가능한 로컬 커넥터 API 스텁입니다. 실제 Blender MCP 연결 단계에서는 이 endpoint 내부에서 서버가 보관한 승인 계획을 로컬 Blender MCP/애드온/브리지 프로세스로 전달하면 됩니다.
+실행 단계에서는 AI가 승인된 계획을 Blender Python으로 변환하고, `config/mcp-servers.local.json`의 `BLENDER_HOST`/`BLENDER_PORT`로 Blender add-on socket에 `execute_code`를 전송합니다. Blender에서 add-on 서버가 실행 중이어야 실제 장면이 바뀝니다.
 
 ## 전체 설치
 

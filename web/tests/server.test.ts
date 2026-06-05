@@ -15,6 +15,19 @@ function openAiPlanFetch(plan: {
   return vi.fn(async (_url: string, init: RequestInit) => {
     expect(init.method).toBe('POST');
     expect(String((init.headers as Record<string, string>)['Authorization'])).toMatch(/^Bearer sk-test/);
+    const payload = JSON.parse(String(init.body)) as { messages?: Array<{ content?: unknown }> };
+    const systemContent = String(payload.messages?.[0]?.content ?? '');
+    if (systemContent.includes('Generate executable Blender Python')) {
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              python: "import bpy\nbpy.ops.mesh.primitive_uv_sphere_add()\nprint('BLENDER_AI_OBJECT_COUNT=1')"
+            })
+          }
+        }]
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
     return new Response(JSON.stringify({
       choices: [{
         message: {
@@ -222,7 +235,8 @@ describe('local Blender connector workflow API', () => {
   });
 
   it('executes only a valid generated and approved plan once', async () => {
-    const server = createServer({ env: { OPENAI_API_KEY: 'sk-test' }, fetchImpl: openAiPlanFetch() });
+    const blenderExecutor = vi.fn(async () => ({ objectCount: 1, output: 'BLENDER_AI_OBJECT_COUNT=1' }));
+    const server = createServer({ env: { OPENAI_API_KEY: 'sk-test' }, fetchImpl: openAiPlanFetch(), blenderExecutor });
     const planResponse = await request(server, '/api/modeling-plan', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -239,7 +253,10 @@ describe('local Blender connector workflow API', () => {
 
     expect(response.status).toBe(200);
     expect(body.ok).toBe(true);
-    expect(body.message).toMatch(/Blender 로컬 커넥터 실행 완료/);
+    expect(body.message).toMatch(/Blender MCP 실행 완료/);
+    expect(body.connector).toBe('blender-mcp-socket');
+    expect(body.objectCount).toBe(1);
+    expect(blenderExecutor).toHaveBeenCalledOnce();
 
     const replay = await request(server, '/api/local-connector/execute', {
       method: 'POST',

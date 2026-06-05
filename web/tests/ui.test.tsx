@@ -66,7 +66,7 @@ describe('Minimal Blender AI workflow UI', () => {
         const body = JSON.parse(String(init?.body));
         expect(body.approved).toBe(true);
         expect(body.planId).toBe('plan_test');
-        return new Response(JSON.stringify({ ok: true, objectCount: 6, message: 'Blender 로컬 커넥터 실행 완료' }), {
+        return new Response(JSON.stringify({ ok: true, objectCount: 6, connector: 'blender-mcp-socket', message: 'Blender MCP 실행 완료' }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' }
         });
@@ -86,7 +86,7 @@ describe('Minimal Blender AI workflow UI', () => {
     expect(screen.getByRole('button', { name: /Blender 실행/i })).toBeEnabled();
 
     fireEvent.click(screen.getByRole('button', { name: /Blender 실행/i }));
-    expect(await screen.findByText(/Blender 로컬 커넥터 실행 완료/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Blender MCP 실행 완료/i)).toBeInTheDocument();
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/local-connector/execute', expect.objectContaining({ method: 'POST' })));
   });
 });

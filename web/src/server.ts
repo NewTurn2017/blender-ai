@@ -20,6 +20,7 @@ type ServerDeps = {
   readonly env?: ServerEnv
   readonly fetchImpl?: FetchLike
   readonly mcpConfigPath?: string | null
+  readonly blenderExecutor?: BlenderExecutor
 }
 
 type ErrorPayload = {
@@ -53,6 +54,16 @@ type LocalConnectorExecuteRequest = {
   readonly planId?: unknown
   readonly steps?: unknown
 }
+
+type BlenderExecutionResult = {
+  readonly objectCount: number
+  readonly output: string
+}
+
+type BlenderExecutor = (input: {
+  readonly plan: ModelingPlan
+  readonly code: string
+}) => Promise<BlenderExecutionResult>
 
 type McpConnectionStatus = {
   readonly configured: boolean
@@ -88,6 +99,19 @@ type AiPlanPayload = {
   readonly safety?: unknown
 }
 
+type OpenAiCodePayload = {
+  readonly python?: unknown
+}
+
+type BlenderSocketResponse = {
+  readonly status?: string
+  readonly message?: string
+  readonly result?: {
+    readonly executed?: boolean
+    readonly result?: string
+  }
+}
+
 export const BLENDER_MODELING_SYSTEM_PROMPT = [
   "You are Blender AI, a senior Blender technical director and Python automation specialist.",
   "Convert vague user requests into executable Blender modeling plans without asking follow-up questions unless safety would be compromised.",
@@ -103,6 +127,7 @@ export function createServer(deps: ServerDeps = {}): Hono {
   const app = new Hono()
   const env = deps.env ?? {}
   const fetchImpl = deps.fetchImpl ?? fetch
+  const blenderExecutor = deps.blenderExecutor
   const mcpConfigPaths =
     deps.mcpConfigPath === undefined ? defaultMcpConfigPaths() : deps.mcpConfigPath === null ? [] : [deps.mcpConfigPath]
   const generatedPlans = new Map<string, ModelingPlan>()
@@ -160,13 +185,22 @@ export function createServer(deps: ServerDeps = {}): Hono {
       return context.json<ErrorPayload>({ error: "Approved plan steps do not match the generated plan." }, 400)
     }
 
-    generatedPlans.delete(planId)
-    return context.json({
-      ok: true,
-      connector: "local-blender-connector",
-      objectCount: storedPlan.steps.length + 3,
-      message: "Blender 로컬 커넥터 실행 완료",
-    })
+    try {
+      const execution = await executePlanInBlender(storedPlan, env, fetchImpl, mcpConfigPaths, blenderExecutor)
+      generatedPlans.delete(planId)
+      return context.json({
+        ok: true,
+        connector: "blender-mcp-socket",
+        objectCount: execution.objectCount,
+        message: "Blender MCP 실행 완료",
+        output: execution.output,
+      })
+    } catch (error) {
+      return context.json<ErrorPayload>(
+        { error: error instanceof Error ? error.message : "Blender MCP 실행에 실패했습니다." },
+        502,
+      )
+    }
   })
 
   return app
@@ -327,6 +361,168 @@ async function requestAiModelingPlan(
   }
 
   throw new Error(lastModelError ?? "OpenAI planning request failed before selecting a model.")
+}
+async function executePlanInBlender(
+  plan: ModelingPlan,
+  env: ServerEnv,
+  fetchImpl: FetchLike,
+  configPaths: readonly string[],
+  blenderExecutor: BlenderExecutor | undefined,
+): Promise<BlenderExecutionResult> {
+  const code = await requestBlenderPython(plan, env, fetchImpl)
+  assertSafeBlenderPython(code)
+  if (blenderExecutor) {
+    return blenderExecutor({ plan, code })
+  }
+  return executeBlenderCodeViaSocket(code, configPaths)
+}
+
+async function requestBlenderPython(plan: ModelingPlan, env: ServerEnv, fetchImpl: FetchLike): Promise<string> {
+  let lastModelError: string | null = null
+  for (const model of getPlanningModels(env)) {
+    const response = await fetchImpl(OPENAI_CHAT_COMPLETIONS_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        ...(requiresDefaultTemperature(model) ? {} : { temperature: 0.15 }),
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content: [
+              "Generate executable Blender Python for bpy.",
+              "Return JSON only: {\"python\":\"...\"}.",
+              "The script must visibly create or modify objects in the current scene.",
+              "Use named objects/materials, camera, light, and a collection named Blender AI.",
+              "Do not use files, network, subprocesses, eval, exec, or destructive scene clearing.",
+              "At the end print BLENDER_AI_OBJECT_COUNT=<number of created or meaningfully modified objects>.",
+            ].join("\n"),
+          },
+          {
+            role: "user",
+            content: [
+              "Approved Blender modeling plan:",
+              plan.executionPrompt,
+              "",
+              `Plan title: ${plan.title}`,
+              `Plan summary: ${plan.summary}`,
+            ].join("\n"),
+          },
+        ],
+      }),
+    })
+
+    const body = (await response.json()) as OpenAiChatCompletion
+    if (!response.ok) {
+      const message = body.error?.message ?? `OpenAI code generation failed with HTTP ${response.status}`
+      if (isModelAvailabilityError(response.status, body) && model !== getPlanningModels(env).at(-1)) {
+        lastModelError = `${model}: ${message}`
+        continue
+      }
+      throw new Error(message)
+    }
+
+    const contentText = body.choices?.[0]?.message?.content
+    if (!contentText) {
+      throw new Error("OpenAI code generation response did not include content.")
+    }
+    return getString(parseAiCodePayload(contentText).python, "")
+  }
+
+  throw new Error(lastModelError ?? "OpenAI code generation failed before selecting a model.")
+}
+
+function parseAiCodePayload(content: string): OpenAiCodePayload {
+  const parsed = JSON.parse(content) as unknown
+  return typeof parsed === "object" && parsed !== null ? (parsed as OpenAiCodePayload) : {}
+}
+
+function assertSafeBlenderPython(code: string): void {
+  if (!code.trim()) {
+    throw new Error("AI가 실행 가능한 Blender Python을 생성하지 않았습니다.")
+  }
+  const forbidden = /\b(?:subprocess|socket|requests|urllib|shutil|pathlib|builtins|__import__|eval|exec|open)\b/i
+  if (forbidden.test(code)) {
+    throw new Error("AI가 생성한 Blender Python에 허용되지 않은 작업이 포함되어 실행을 중단했습니다.")
+  }
+}
+
+async function executeBlenderCodeViaSocket(code: string, configPaths: readonly string[]): Promise<BlenderExecutionResult> {
+  const localConfig = loadLocalBlenderMcpConfig(configPaths)
+  if (!localConfig) {
+    throw new Error("config/mcp-servers.local.json에서 Blender MCP 설정을 찾지 못했습니다.")
+  }
+  const response = await sendBlenderSocketCommand(localConfig.host, localConfig.port, "execute_code", { code })
+  if (response.status === "error") {
+    throw new Error(response.message ?? "Blender add-on reported an execution error.")
+  }
+  const output = response.result?.result ?? ""
+  return {
+    objectCount: parseObjectCount(output),
+    output,
+  }
+}
+
+function sendBlenderSocketCommand(
+  host: string,
+  port: number,
+  type: string,
+  params: Record<string, unknown>,
+): Promise<BlenderSocketResponse> {
+  return new Promise((resolveCommand, rejectCommand) => {
+    const socket = createConnection({ host, port })
+    const chunks: Buffer[] = []
+    let settled = false
+    const finish = (error: Error | null, response?: BlenderSocketResponse): void => {
+      if (settled) {
+        return
+      }
+      settled = true
+      socket.destroy()
+      if (error) {
+        rejectCommand(error)
+      } else {
+        resolveCommand(response ?? {})
+      }
+    }
+
+    socket.setTimeout(180_000)
+    socket.once("connect", () => {
+      socket.write(JSON.stringify({ type, params }), "utf8")
+    })
+    socket.on("data", (chunk) => {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as BlenderSocketResponse
+        finish(null, parsed)
+      } catch {
+        // wait for more chunks
+      }
+    })
+    socket.once("timeout", () => finish(new Error("Blender add-on socket timed out.")))
+    socket.once("error", (error) => finish(error))
+    socket.once("close", () => {
+      if (!settled && chunks.length > 0) {
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as BlenderSocketResponse
+          finish(null, parsed)
+        } catch {
+          finish(new Error("Blender add-on returned incomplete JSON."))
+        }
+      } else if (!settled) {
+        finish(new Error("Blender add-on socket closed without a response."))
+      }
+    })
+  })
+}
+
+function parseObjectCount(output: string): number {
+  const match = output.match(/BLENDER_AI_OBJECT_COUNT=(\d+)/)
+  return match ? Number(match[1]) : 0
 }
 function getPlanningModels(env: ServerEnv): readonly string[] {
   const configured = splitModelList(env.OPENAI_MODEL)

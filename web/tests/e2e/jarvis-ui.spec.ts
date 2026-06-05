@@ -34,7 +34,7 @@ test('minimal Blender AI flow plans from prompt and image then executes local co
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ ok: true, objectCount: 6, message: 'Blender 로컬 커넥터 실행 완료' })
+      body: JSON.stringify({ ok: true, objectCount: 6, connector: 'blender-mcp-socket', message: 'Blender MCP 실행 완료' })
     });
   });
 
@@ -56,7 +56,7 @@ test('minimal Blender AI flow plans from prompt and image then executes local co
   await expect(page.getByRole('button', { name: /Blender 실행/i })).toBeEnabled();
 
   await page.getByRole('button', { name: /Blender 실행/i }).click();
-  await expect(page.getByText(/Blender 로컬 커넥터 실행 완료/i)).toBeVisible();
+  await expect(page.getByText(/Blender MCP 실행 완료/i)).toBeVisible();
   await page.screenshot({ path: '../.omx/ultrawork-artifacts/browser-blender-ai-plan-execute.png', fullPage: true });
 });
 

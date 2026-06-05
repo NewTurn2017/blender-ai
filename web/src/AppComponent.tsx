@@ -201,14 +201,14 @@ export function App(): ReactElement {
       })
       const body = (await response.json()) as Partial<ExecuteResponse> & { readonly error?: string }
       if (!response.ok || !body.ok) {
-        throw new Error(body.error ?? "Blender 로컬 커넥터 실행에 실패했습니다.")
+        throw new Error(body.error ?? "Blender MCP 실행에 실패했습니다.")
       }
       setStatus("complete")
       setNotice(`${body.message} · 생성/수정 오브젝트 ${body.objectCount ?? 0}개`)
       void refreshConnections()
     } catch (error) {
       setStatus("error")
-      setNotice(error instanceof Error ? error.message : "Blender 로컬 커넥터 실행에 실패했습니다.")
+      setNotice(error instanceof Error ? error.message : "Blender MCP 실행에 실패했습니다.")
     }
   }
 
