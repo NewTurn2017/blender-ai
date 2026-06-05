@@ -85,7 +85,7 @@ curl -s -X POST http://127.0.0.1:8787/api/local-connector/execute \
 
 ## 전체 설치
 
-새 Windows/Mac에서 시작하는 전체 설치 순서는 루트 문서 [`../docs/SETUP.md`](../docs/SETUP.md)를 따르세요. GitHub MCP와 Blender MCP 클라이언트 설정은 루트의 `bun run mcp:config`가 생성합니다.
+새 Windows/Mac에서 시작하는 전체 설치 순서는 루트 문서 [`../docs/SETUP.md`](../docs/SETUP.md)를 따르세요. Blender MCP 클라이언트 설정은 루트의 `bun run mcp:config`가 생성합니다.
 
 ## 검증
 
