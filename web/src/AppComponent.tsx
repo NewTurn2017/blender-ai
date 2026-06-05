@@ -294,10 +294,6 @@ export function App(): ReactElement {
               ) : (
                 <span className="attachment-icon">IMG</span>
               )}
-              <span>
-                <strong>{image.file.name}</strong>
-                <small>{formatBytes(image.file.size)}</small>
-              </span>
               <button type="button" aria-label="첨부 이미지 제거" onClick={() => setImage(null)}>
                 ×
               </button>
@@ -590,15 +586,6 @@ function ledStatusCopy(status: LedStatus): string {
   }
 }
 
-function formatBytes(size: number): string {
-  if (size < 1024) {
-    return `${size} B`
-  }
-  if (size < 1024 * 1024) {
-    return `${Math.round(size / 102.4) / 10} KB`
-  }
-  return `${Math.round(size / 1024 / 102.4) / 10} MB`
-}
 
 function readImageDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {

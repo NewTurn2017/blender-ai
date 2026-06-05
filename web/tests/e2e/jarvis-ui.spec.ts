@@ -51,7 +51,8 @@ test('minimal Blender AI flow plans from prompt and image then executes local co
     mimeType: 'image/png',
     buffer: Buffer.from('fake-image')
   });
-  await expect(page.getByText(/chair.png/)).toBeVisible();
+  await expect(page.getByText(/chair.png/)).toHaveCount(0);
+  await expect(page.getByRole('img', { name: /chair\.png preview/i })).toBeVisible();
 
   await page.getByRole('button', { name: /작업 계획 생성/i }).click();
   await expect(page.getByRole('heading', { name: /브라우저 의자 모델링 플랜/i }).first()).toBeVisible();

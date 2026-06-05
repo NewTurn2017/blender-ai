@@ -36,7 +36,7 @@ describe('Minimal Blender AI workflow UI', () => {
       dataTransfer: { files: [file] }
     });
 
-    expect(screen.getByText(/chair.png/)).toBeInTheDocument();
+    expect(screen.queryByText(/chair.png/)).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent(/채팅 상단/);
   });
 
@@ -81,7 +81,7 @@ describe('Minimal Blender AI workflow UI', () => {
     fireEvent.change(screen.getByLabelText(/모델링 요청/i), { target: { value: '레퍼런스 의자처럼 만들어줘' } });
     const file = new File(['fake-image'], 'chair.png', { type: 'image/png' });
     fireEvent.change(screen.getByLabelText(/이미지 첨부/i), { target: { files: [file] } });
-    expect(screen.getByText(/chair.png/)).toBeInTheDocument();
+    expect(screen.queryByText(/chair.png/)).not.toBeInTheDocument();
     expect(screen.getByRole('img', { name: /chair\.png preview/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /작업 계획 생성/i }));

@@ -261,13 +261,13 @@ h1 {
 
 .attachment-chip {
   width: fit-content;
-  max-width: min(100%, 520px);
   display: inline-flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px 10px 10px;
+  justify-content: center;
+  gap: 10px;
+  padding: 8px;
   border: 1px solid rgba(112, 222, 255, 0.26);
-  border-radius: 18px;
+  border-radius: 22px;
   background: rgba(6, 18, 33, 0.78);
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.32);
 }
@@ -285,40 +285,23 @@ h1 {
 }
 
 .attachment-preview {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
+  width: 96px;
+  height: 96px;
+  border-radius: 18px;
   object-fit: cover;
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 8px 18px rgba(0, 0, 0, 0.28);
 }
 
-.attachment-chip span:nth-child(2) {
-  display: grid;
-  gap: 3px;
-}
-
-.attachment-chip strong {
-  max-width: min(58vw, 360px);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: #f4feff;
-}
-
-.attachment-chip small {
-  color: #9fb9c7;
-  font-weight: 800;
-}
-
 .attachment-chip button {
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   color: #d9f8ff;
   cursor: pointer;
   background: rgba(255, 255, 255, 0.08);
 }
+
 
 .notice-copy {
   width: fit-content;
