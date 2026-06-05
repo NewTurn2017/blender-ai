@@ -345,9 +345,10 @@ export function App(): ReactElement {
           ) : null}
           {status === "planning" ? <ThinkingCard /> : null}
 
+          {status === "executing" ? <ExecutionCard /> : null}
           {plan ? <PlanCard plan={plan} tags={planTags} onTagsChange={setPlanTags} /> : null}
           {sceneInfo ? <SceneComponentsCard scene={sceneInfo} /> : null}
-          {streamEvents.length > 0 ? <ProgressStream events={streamEvents} /> : null}
+          {streamEvents.length > 0 ? <ProgressStream events={streamEvents} status={status} /> : null}
           {notice ? <p className="notice-copy" role="status">{notice}</p> : null}
         </section>
 
@@ -382,10 +383,10 @@ export function App(): ReactElement {
             </label>
             <div className="run-actions">
               <button type="submit" className="primary-action" disabled={status === "planning" || status === "executing" || !prompt.trim()}>
-                {status === "planning" ? "계획 생성 중" : canRegenerate ? "수정 계획 재생성" : "작업 계획 생성"}
+                {status === "planning" ? <ButtonBusy label="계획 생성 중" /> : canRegenerate ? "수정 계획 재생성" : "작업 계획 생성"}
               </button>
               <button type="button" className="approve-action" disabled={!plan || status === "executing"} onClick={() => void executePlan()}>
-                {status === "executing" ? "Blender 실행 중" : "Blender 실행"}
+                {status === "executing" ? <ButtonBusy label="Blender 실행 중" /> : "Blender 실행"}
               </button>
             </div>
           </div>
@@ -483,18 +484,59 @@ function SceneComponentsCard(props: { readonly scene: SceneInfo }): ReactElement
   )
 }
 
-function ProgressStream(props: { readonly events: readonly StreamEvent[] }): ReactElement {
+function ExecutionCard(): ReactElement {
+  return (
+    <article className="execution-card" aria-label="Blender 실행이 진행 중">
+      <div className="thinking-orb execution-orb" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </div>
+      <div>
+        <p className="eyebrow">BLENDER EXECUTION</p>
+        <h2>Blender Python 생성 및 MCP 실행 중</h2>
+        <p>승인된 계획을 bpy 스크립트로 변환하고 Blender add-on socket으로 전송하고 있습니다.</p>
+      </div>
+      <div className="execution-pill">
+        <span className="button-spinner" aria-hidden="true" />
+        <strong>진행 중</strong>
+      </div>
+    </article>
+  )
+}
+
+function ButtonBusy(props: { readonly label: string }): ReactElement {
+  return (
+    <span className="button-busy">
+      <span className="button-spinner" aria-hidden="true" />
+      {props.label}
+    </span>
+  )
+}
+
+function ProgressStream(props: { readonly events: readonly StreamEvent[]; readonly status: WorkflowStatus }): ReactElement {
+  const pending = props.status === "planning" || props.status === "executing"
   return (
     <aside className="progress-stream" aria-label="플래너 진행 과정 스트림">
       <p className="eyebrow">LIVE PLANNER STREAM</p>
       <ol>
-        {props.events.map((event) => (
-          <li key={event.id} data-phase={event.phase}>
-            <span>{event.phase}</span>
-            <strong>{event.title}</strong>
-            <p>{event.detail}</p>
-          </li>
-        ))}
+        {props.events.map((event, index) => {
+          const state =
+            event.phase === "error"
+              ? "error"
+              : pending && index === props.events.length - 1
+                ? "pending"
+                : "complete"
+
+          return (
+            <li key={event.id} data-phase={event.phase} data-state={state}>
+              <span>{event.phase}</span>
+              <strong>{event.title}</strong>
+              <em>{state === "pending" ? "진행 중" : state === "error" ? "오류" : "완료"}</em>
+              <p>{event.detail}</p>
+            </li>
+          )
+        })}
       </ol>
     </aside>
   )
