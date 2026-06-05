@@ -290,7 +290,7 @@ async function requestAiModelingPlan(
       },
       body: JSON.stringify({
         model,
-        temperature: 0.25,
+        ...(requiresDefaultTemperature(model) ? {} : { temperature: 0.25 }),
         response_format: { type: "json_object" },
         messages: [
           {
@@ -345,6 +345,9 @@ function uniqueStrings(values: readonly string[]): readonly string[] {
   return [...new Set(values)]
 }
 
+function requiresDefaultTemperature(model: string): boolean {
+  return /^gpt-5(?:[.-]|$)/i.test(model)
+}
 function isModelAvailabilityError(status: number, body: OpenAiChatCompletion): boolean {
   const message = `${body.error?.code ?? ""} ${body.error?.message ?? ""}`
   return status === 404 || /model|not found|does not exist|unsupported/i.test(message)
