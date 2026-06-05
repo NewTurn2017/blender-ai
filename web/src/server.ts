@@ -1,3 +1,7 @@
+import { existsSync, readFileSync } from "node:fs"
+import { createConnection } from "node:net"
+import { resolve } from "node:path"
+
 import { serve } from "@hono/node-server"
 import { Hono } from "hono"
 
@@ -10,6 +14,7 @@ type FetchLike = (url: string, init: RequestInit) => Promise<Response>
 type ServerDeps = {
   readonly env?: ServerEnv
   readonly fetchImpl?: FetchLike
+  readonly mcpConfigPath?: string | null
 }
 
 type ErrorPayload = {
@@ -44,6 +49,20 @@ type LocalConnectorExecuteRequest = {
   readonly steps?: unknown
 }
 
+type McpConnectionStatus = {
+  readonly configured: boolean
+  readonly ok: boolean
+  readonly detail: string
+  readonly url?: string
+  readonly transport?: "http" | "stdio"
+}
+
+type LocalBlenderMcpConfig = {
+  readonly host: string
+  readonly port: number
+  readonly path: string
+}
+
 export const BLENDER_MODELING_SYSTEM_PROMPT = [
   "You are Blender AI, a senior Blender technical director and Python automation specialist.",
   "Convert vague user requests into executable Blender modeling plans without asking follow-up questions unless safety would be compromised.",
@@ -56,6 +75,8 @@ export function createServer(deps: ServerDeps = {}): Hono {
   const app = new Hono()
   const env = deps.env ?? {}
   const fetchImpl = deps.fetchImpl ?? fetch
+  const mcpConfigPaths =
+    deps.mcpConfigPath === undefined ? defaultMcpConfigPaths() : deps.mcpConfigPath === null ? [] : [deps.mcpConfigPath]
   const generatedPlans = new Map<string, ModelingPlan>()
 
   app.get("/api/health", (context) => context.json({ ok: true, surface: "blender-ai-web" }))
@@ -63,7 +84,7 @@ export function createServer(deps: ServerDeps = {}): Hono {
   app.get("/api/mcp/status", async (context) => {
     return context.json({
       server: { ok: true, surface: "blender-ai-web" },
-      mcp: await buildMcpConnectionStatus(env, fetchImpl),
+      mcp: await buildMcpConnectionStatus(env, fetchImpl, { configPaths: mcpConfigPaths }),
     })
   })
 
@@ -225,18 +246,31 @@ function hashText(value: string): string {
   return (hash >>> 0).toString(36)
 }
 
-export async function buildMcpConnectionStatus(env: ServerEnv, fetchImpl: FetchLike = fetch): Promise<{
-  readonly configured: boolean
-  readonly ok: boolean
-  readonly detail: string
-  readonly url?: string
-}> {
+export async function buildMcpConnectionStatus(
+  env: ServerEnv,
+  fetchImpl: FetchLike = fetch,
+  options: { readonly configPaths?: readonly string[] } = {},
+): Promise<McpConnectionStatus> {
   const rawUrl = env.BLENDER_MCP_SERVER_URL?.trim()
   if (!rawUrl) {
+    const localConfig = loadLocalBlenderMcpConfig(options.configPaths ?? defaultMcpConfigPaths())
+    if (!localConfig) {
+      return {
+        configured: false,
+        ok: false,
+        detail: "BLENDER_MCP_SERVER_URL 또는 config/mcp-servers.local.json 미설정",
+      }
+    }
+
+    const probe = await probeBlenderSocket(localConfig.host, localConfig.port)
     return {
-      configured: false,
-      ok: false,
-      detail: "BLENDER_MCP_SERVER_URL 미설정",
+      configured: true,
+      ok: probe.ok,
+      url: `blender://${localConfig.host}:${localConfig.port}`,
+      transport: "stdio",
+      detail: probe.ok
+        ? `Blender MCP 설정 발견 및 Blender add-on socket 연결됨 (${localConfig.host}:${localConfig.port})`
+        : `Blender MCP 설정 발견, Blender add-on socket 연결 실패 (${localConfig.host}:${localConfig.port}) · ${probe.detail}`,
     }
   }
 
@@ -252,11 +286,28 @@ export async function buildMcpConnectionStatus(env: ServerEnv, fetchImpl: FetchL
   }
 
   const probe = await probeMcpEndpoint(rawUrl, fetchImpl)
+  if (!probe.ok) {
+    const localConfig = loadLocalBlenderMcpConfig(options.configPaths ?? defaultMcpConfigPaths())
+    if (localConfig) {
+      const socketProbe = await probeBlenderSocket(localConfig.host, localConfig.port)
+      return {
+        configured: true,
+        ok: socketProbe.ok,
+        url: `blender://${localConfig.host}:${localConfig.port}`,
+        transport: "stdio",
+        detail: socketProbe.ok
+          ? `HTTP MCP endpoint 실패(${probe.detail}); Blender MCP 설정 발견 및 Blender add-on socket 연결됨 (${localConfig.host}:${localConfig.port})`
+          : `HTTP MCP endpoint 실패(${probe.detail}); Blender MCP 설정 발견, Blender add-on socket 연결 실패 (${localConfig.host}:${localConfig.port}) · ${socketProbe.detail}`,
+      }
+    }
+  }
+
   return {
     configured: true,
     ok: probe.ok,
     url: rawUrl,
     detail: probe.detail,
+    transport: "http",
   }
 }
 
@@ -297,6 +348,63 @@ async function probeMcpEndpoint(url: string, fetchImpl: FetchLike): Promise<{ re
       detail: error instanceof Error ? `MCP endpoint 연결 실패: ${error.message}` : "MCP endpoint 연결 실패",
     }
   }
+}
+
+function loadLocalBlenderMcpConfig(paths: readonly string[]): LocalBlenderMcpConfig | null {
+  for (const path of paths) {
+    if (!existsSync(path)) {
+      continue
+    }
+    try {
+      const config = JSON.parse(readFileSync(path, "utf8")) as unknown
+      const blender = getRecord(getRecord(config)["mcpServers"])["blender"]
+      const env = getRecord(blender)["env"]
+      const host = getRecord(env)["BLENDER_HOST"]
+      const port = getRecord(env)["BLENDER_PORT"]
+      if (typeof host !== "string" || typeof port !== "string") {
+        continue
+      }
+      const parsedPort = Number(port)
+      if (!Number.isInteger(parsedPort) || parsedPort <= 0 || parsedPort > 65_535) {
+        continue
+      }
+      return { host, port: parsedPort, path }
+    } catch {
+      continue
+    }
+  }
+  return null
+}
+
+function getRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {}
+}
+
+function probeBlenderSocket(host: string, port: number): Promise<{ readonly ok: boolean; readonly detail: string }> {
+  return new Promise((resolveProbe) => {
+    const socket = createConnection({ host, port })
+    let settled = false
+    const finish = (ok: boolean, detail: string): void => {
+      if (settled) {
+        return
+      }
+      settled = true
+      socket.destroy()
+      resolveProbe({ ok, detail })
+    }
+
+    socket.setTimeout(900)
+    socket.once("connect", () => finish(true, "socket open"))
+    socket.once("timeout", () => finish(false, "timeout"))
+    socket.once("error", (error) => finish(false, error.message))
+  })
+}
+
+function defaultMcpConfigPaths(): readonly string[] {
+  return [
+    resolve(process.cwd(), "config/mcp-servers.local.json"),
+    resolve(process.cwd(), "../config/mcp-servers.local.json"),
+  ]
 }
 
 function processEnvToServerEnv(): ServerEnv {

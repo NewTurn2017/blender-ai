@@ -32,7 +32,7 @@ describe('Blender AI local API server', () => {
 
   it('reports missing MCP configuration for the connection LED', async () => {
     const upstream = vi.fn();
-    const server = createServer({ env: {}, fetchImpl: upstream });
+    const server = createServer({ env: {}, fetchImpl: upstream, mcpConfigPath: null });
 
     const response = await request(server, '/api/mcp/status');
     const body = await response.json();
@@ -42,8 +42,24 @@ describe('Blender AI local API server', () => {
     expect(body.mcp).toEqual({
       configured: false,
       ok: false,
-      detail: 'BLENDER_MCP_SERVER_URL 미설정'
+      detail: 'BLENDER_MCP_SERVER_URL 또는 config/mcp-servers.local.json 미설정'
     });
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('uses local Blender MCP config as the UI status fallback', async () => {
+    const upstream = vi.fn();
+    const server = createServer({ env: {}, fetchImpl: upstream, mcpConfigPath: '../config/mcp-servers.example.json' });
+
+    const response = await request(server, '/api/mcp/status');
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.server.ok).toBe(true);
+    expect(body.mcp.configured).toBe(true);
+    expect(body.mcp.transport).toBe('stdio');
+    expect(body.mcp.url).toMatch(/blender:\/\/localhost:9876/);
+    expect(body.mcp.detail).toMatch(/Blender MCP 설정 발견/);
     expect(upstream).not.toHaveBeenCalled();
   });
 
