@@ -441,6 +441,25 @@ function renderMarkdownBlocks(markdown: string): ReactElement[] {
     if (!line.trim()) {
       continue
     }
+
+    const nextLine = lines[index + 1]?.trim() ?? ""
+    if (isMarkdownTableRow(line) && isMarkdownTableDivider(nextLine)) {
+      const header = parseMarkdownTableRow(line)
+      const rows: string[][] = []
+      let tableIndex = index + 2
+      while (tableIndex < lines.length) {
+        const candidate = lines[tableIndex]?.trimEnd() ?? ""
+        if (!isMarkdownTableRow(candidate)) {
+          break
+        }
+        rows.push(parseMarkdownTableRow(candidate))
+        tableIndex += 1
+      }
+      blocks.push(<MarkdownTable key={index} header={header} rows={rows} />)
+      index = tableIndex - 1
+      continue
+    }
+
     if (line.startsWith("### ")) {
       blocks.push(<h4 key={index}>{line.slice(4)}</h4>)
       continue
@@ -466,12 +485,58 @@ function renderMarkdownBlocks(markdown: string): ReactElement[] {
       continue
     }
     if (line.includes("|")) {
-      blocks.push(<pre className="markdown-table" key={index}>{line}</pre>)
+      blocks.push(<pre className="markdown-code" key={index}>{line}</pre>)
       continue
     }
     blocks.push(<p key={index}>{line}</p>)
   }
   return blocks
+}
+
+function MarkdownTable(props: { readonly header: readonly string[]; readonly rows: readonly (readonly string[])[] }): ReactElement {
+  return (
+    <div className="markdown-table-wrap">
+      <table className="markdown-table">
+        <thead>
+          <tr>
+            {props.header.map((cell, index) => (
+              <th key={`${cell}-${index}`}>{cell}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {props.rows.map((row, rowIndex) => (
+            <tr key={rowIndex}>
+              {props.header.map((_, cellIndex) => (
+                <td key={cellIndex}>{row[cellIndex] ?? ""}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function isMarkdownTableRow(line: string): boolean {
+  const trimmed = line.trim()
+  if (!trimmed.includes("|")) {
+    return false
+  }
+  return parseMarkdownTableRow(trimmed).length >= 2
+}
+
+function isMarkdownTableDivider(line: string): boolean {
+  const trimmed = line.trim()
+  if (!trimmed.includes("|")) {
+    return false
+  }
+  return parseMarkdownTableRow(trimmed).every((cell) => /^:?-{3,}:?$/.test(cell))
+}
+
+function parseMarkdownTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "")
+  return trimmed.split("|").map((cell) => cell.trim())
 }
 
 function fallbackMarkdown(plan: ModelingPlan): string {

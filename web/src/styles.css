@@ -645,13 +645,45 @@ h1 {
   box-shadow: 0 0 12px rgba(88, 232, 255, 0.62);
 }
 
-.markdown-table {
+.markdown-code {
   margin: 0;
   overflow-x: auto;
   border-radius: 14px;
   padding: 10px;
   color: #dff9ff;
   background: rgba(255, 255, 255, 0.06);
+}
+
+.markdown-table-wrap {
+  overflow-x: auto;
+  border-radius: 16px;
+  border: 1px solid rgba(152, 224, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.markdown-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 420px;
+}
+
+.markdown-table th,
+.markdown-table td {
+  padding: 12px 14px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid rgba(152, 224, 255, 0.12);
+  color: #dff9ff;
+}
+
+.markdown-table th {
+  color: #ffb06f;
+  font-weight: 950;
+  background: rgba(255, 176, 111, 0.08);
+}
+
+.markdown-table tbody tr:nth-child(even) td {
+  background: rgba(88, 232, 255, 0.04);
 }
 
 .progress-stream {
