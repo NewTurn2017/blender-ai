@@ -12,6 +12,7 @@ export type ServerEnv = {
   readonly OPENAI_API_KEY?: string | undefined
   readonly OPENAI_MODEL?: string | undefined
   readonly OPENAI_MODEL_FALLBACKS?: string | undefined
+  readonly OPENAI_REASONING_EFFORT?: string | undefined
 }
 
 type FetchLike = (url: string, init: RequestInit) => Promise<Response>
@@ -485,6 +486,7 @@ async function requestAiModelingPlan(
       body: JSON.stringify({
         model,
         ...(requiresDefaultTemperature(model) ? {} : { temperature: 0.25 }),
+        ...reasoningParams(model, env),
         response_format: { type: "json_object" },
         messages: [
           {
@@ -549,6 +551,7 @@ async function requestBlenderPython(plan: ModelingPlan, env: ServerEnv, fetchImp
       body: JSON.stringify({
         model,
         ...(requiresDefaultTemperature(model) ? {} : { temperature: 0.15 }),
+        ...reasoningParams(model, env),
         response_format: { type: "json_object" },
         messages: [
           {
@@ -559,6 +562,20 @@ async function requestBlenderPython(plan: ModelingPlan, env: ServerEnv, fetchImp
               "The script must visibly create or modify objects in the current scene.",
               "Use named objects/materials, camera, light, and a collection named Blender AI.",
               "Do not use files, network, subprocesses, eval, exec, or destructive scene clearing.",
+              // ponytail: 단일 execute_code는 메인 스레드를 잡아 뷰포트가 안 그려진다. 스텝마다 강제 리드로우로 과정을 보이게 한다.
+              "Build the scene progressively so the user can watch it happen in the Blender viewport.",
+              "Import time at the top and define this helper exactly once, then call it after every meaningful step:",
+              [
+                "def blender_ai_step(label):",
+                "    print(f'BLENDER_AI_STEP={label}')",
+                "    bpy.context.view_layer.update()",
+                "    try:",
+                "        bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=1)",
+                "    except RuntimeError:",
+                "        pass",
+                "    time.sleep(0.2)",
+              ].join("\n"),
+              "Use a short Korean label per step. Keep the total number of steps under 30.",
               "At the end print BLENDER_AI_OBJECT_COUNT=<number of created or meaningfully modified objects>.",
             ].join("\n"),
           },
@@ -723,6 +740,12 @@ function uniqueStrings(values: readonly string[]): readonly string[] {
 
 function requiresDefaultTemperature(model: string): boolean {
   return /^gpt-5(?:[.-]|$)/i.test(model)
+}
+
+// gpt-4 계열은 reasoning_effort를 거부하므로 gpt-5 계열에만 붙인다.
+function reasoningParams(model: string, env: ServerEnv): { readonly reasoning_effort?: string } {
+  const effort = env.OPENAI_REASONING_EFFORT?.trim()
+  return effort && requiresDefaultTemperature(model) ? { reasoning_effort: effort } : {}
 }
 function isModelAvailabilityError(status: number, body: OpenAiChatCompletion): boolean {
   const message = `${body.error?.code ?? ""} ${body.error?.message ?? ""}`
@@ -958,5 +981,6 @@ function processEnvToServerEnv(): ServerEnv {
     ...(env["OPENAI_API_KEY"] ? { OPENAI_API_KEY: env["OPENAI_API_KEY"] } : {}),
     ...(env["OPENAI_MODEL"] ? { OPENAI_MODEL: env["OPENAI_MODEL"] } : {}),
     ...(env["OPENAI_MODEL_FALLBACKS"] ? { OPENAI_MODEL_FALLBACKS: env["OPENAI_MODEL_FALLBACKS"] } : {}),
+    ...(env["OPENAI_REASONING_EFFORT"] ? { OPENAI_REASONING_EFFORT: env["OPENAI_REASONING_EFFORT"] } : {}),
   }
 }
